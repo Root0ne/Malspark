@@ -348,13 +348,13 @@ def test_p6_an_unreadable_ledger_row_is_said_in_the_stopped_report() -> None:
 
 
 def test_p7_the_tools_failed_line_merges_repeats() -> None:
-    from malspark.pipeline.run_state import render_run_state
+    from malspark.pipeline.run_state import FAILED_CALLS, render_run_state
     from tests.unit.pipeline.test_run_state import _row
 
     rows = [_row("capa", "boom", n, ok=False) for n in range(1, 41)]
     body = render_run_state({"file_hash": "c" * 64, "evidence_ledger": rows})
-    (line,) = [x for x in body.splitlines() if x.startswith("tools failed:")]
-    assert line == "tools failed: capa (pipeline) ×40"
+    (line,) = [x for x in body.splitlines() if x.startswith(FAILED_CALLS)]
+    assert line == f"{FAILED_CALLS}: capa [ev_0001] ×40 (pipeline)"
 
 
 def _staging_call(

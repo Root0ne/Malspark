@@ -23,7 +23,12 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from malspark.agents.base_agent import BaseAnalyst, current_run_state, prompt_to_messages
 from malspark.pipeline.nodes import brief_agent
-from malspark.pipeline.run_state import RUN_STATE_BEGIN, RUN_STATE_END, render_run_state
+from malspark.pipeline.run_state import (
+    FAILED_CALLS,
+    RUN_STATE_BEGIN,
+    RUN_STATE_END,
+    render_run_state,
+)
 from malspark.pipeline.triage_pack import PIPELINE
 from malspark.schemas.evidence import build_entry, format_entry_id
 from tests.linear_cost import TIME_RATIO_LIMIT, assert_ratio, calls
@@ -106,7 +111,7 @@ class TestTheBlockIsRenderedForTheTurn:
         agent._evidence_entries = [_entry(7, "reverser"), _entry(8, "reverser", ok=False)]
         now = current_run_state(agent)
         assert "ledger: 5 entries (ev_0001–ev_0008)" in now
-        assert "tools failed: identify_file (reverser)" in now
+        assert f"{FAILED_CALLS}: identify_file [ev_0008] (reverser)" in now
 
     def test_a_loop_s_live_entries_count_too(self) -> None:
         agent = _briefed(_state())

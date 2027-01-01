@@ -24,16 +24,23 @@ accumulating: a prompt carries one block, the current one.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from typing import Any
 
 from pydantic import ValidationError
 
-from malspark.agents.own_code import own_code_line, own_code_of_ledger
+from malspark.agents.own_code import (
+    Listed,
+    functions_listed,
+    of_the_sample,
+    own_code_line,
+    own_code_of_ledger,
+)
 from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
+from malspark.core.undeclared_tools import entry_code_kind
 from malspark.pipeline.triage_pack import (
     LOOKUP_NOT_MADE_NOTE,
     NOT_RUN_PREFIX,
@@ -345,7 +352,7 @@ def _lines(
         lines.append(f"ledger: {total} entries ({span}), {len(pack)} from the triage pack")
     # What was read of the program's own code, where the index states it and a
     # part is unread: who decides on the code reads what no listing holds.
-    unread_code = own_code_line(own_code_of_ledger([*rows, *listings], pack))
+    unread_code, read_code = code_lines([*rows, *listings], pack)
     index = by_renderer.get(INDEX_RENDERER)
     if index is not None:
         lines.append(
@@ -359,33 +366,138 @@ def _lines(
         )
     if unread_code:
         lines.append(unread_code)
+    if read_code:
+        lines.append(read_code)
     # A call that was never made — a skipped lookup, a step after the budget,
     # a call a guard answered with no tool run — is not a failed tool; the
     # pack line says "not done" for it, and so does this one by leaving it out.
-    # Tool and agent names are written as the pack writes a value, on one line.
-    # One name a tool and agent, with how many times it failed: a tool that
-    # failed forty times is one item (``name (agent) ×40``), not forty. Every
-    # distinct failure is still listed — no count of them is cut.
-    failed_counts: dict[str, int] = {}
-    for row in rows:
-        if _get(row, "ok") is False and not _was_not_made(row) and not is_guard_answer(row):
-            name = (
-                f"{pack_escaped(str(_get(row, 'tool')))} "
-                f"({pack_escaped(str(_get(row, 'agent') or PIPELINE))})"
-            )
-            failed_counts[name] = failed_counts.get(name, 0) + 1
-    if failed_counts:
-        lines.append(
-            "tools failed: "
-            + ", ".join(
-                f"{name} ×{count}" if count > 1 else name for name, count in failed_counts.items()
-            )
-        )
+    failed = [
+        row
+        for row in rows
+        if _get(row, "ok") is False and not _was_not_made(row) and not is_guard_answer(row)
+    ]
+    if failed:
+        lines.append(f"{FAILED_CALLS}: {_failed_calls(failed, sha256, name)}")
 
     line = budget_line(steps_left, seconds_left)
     if line:
         lines.append(line)
     return lines
+
+
+def code_lines(rows: Iterable[Any], pack: Sequence[Any] | None = None) -> tuple[str, str]:
+    """What is unread of the program's own functions, and every function the run holds code of.
+
+    The second line is said for every file, its own functions stated or not. Either is ``""``
+    where there is nothing to say.
+    """
+    rows = list(rows)
+    pack = pack_entries(rows) if pack is None else pack
+    code = own_code_of_ledger(rows, pack)
+    listed = code.listed
+    if not code:
+        entries = []
+        for row in rows:
+            if entry_code_kind(row):
+                # A row that is no ledger entry is logged and left out by ``pack_entries``.
+                with suppress(ValidationError):
+                    entries.append(
+                        row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+                    )
+        if entries:
+            listed = functions_listed(code.index, of_the_sample(entries, pack))
+    return own_code_line(code), _code_read_line(listed)
+
+
+def _code_read_line(listed: Listed) -> str:
+    """The functions whose code an answer of the run holds, by address; those past the room counted.
+
+    ``""`` where none is held.
+    """
+    if not listed.whole and not listed.in_part:
+        return ""
+    line = "functions whose code this run holds"
+    left = _CODE_READ_CHARS - len(line)
+    parts: list[str] = []
+    # The fewer ones first, so that what they leave is the others' room.
+    for how, held in (("in part", listed.in_part), ("whole", listed.whole)):
+        if held:
+            head = f"{len(held)} {how}: "
+            room = left // 2 if how == "in part" and listed.whole else left
+            parts.insert(0, head + _addresses(sorted(held), room - len(head) - 2))
+            left -= len(parts[0]) + 2
+    return f"{line}, {'; '.join(parts)}"
+
+
+def _addresses(starts: Sequence[int], room: int) -> str:
+    """The addresses that fit ``room`` characters, one at least, and how many more there are."""
+    fit = max(1, (room - len(" and 9999 more")) // (len(hex(starts[-1])) + 2))
+    said = ", ".join(hex(at) for at in starts[:fit])
+    return said + (f" and {len(starts) - fit} more" if len(starts) > fit else "")
+
+
+# The most characters of the line of the functions whose code is held: it is paid at every turn.
+_CODE_READ_CHARS = 200
+# What a failed call leaves open, said before the calls.
+FAILED_CALLS = "failed calls (what they asked for stays unknown)"
+# The most failed calls told with what they asked for, and the characters of it.
+_FAILED_TOLD = 8
+_ASKED_CHARS = 60
+
+
+def _failed_calls(rows: Iterable[Any], *sample: str) -> str:
+    """Each failed call by its tool, what it asked for, its entry and its agent.
+
+    Equal calls of one agent are one with its first entry and their number, and a tool is
+    named once for an agent's different calls of it. At most :data:`_FAILED_TOLD` are told;
+    of the rest the entries are named by their first and their number, so that no failure goes
+    unsaid. Names and arguments are written as the pack writes a value, on one line.
+    """
+    calls: dict[str, dict[tuple[str, str], list[str]]] = {}
+    for row in rows:
+        call = pack_escaped(str(_get(row, "tool"))), _asked(_get(row, "args"), sample)
+        agent = pack_escaped(str(_get(row, "agent") or PIPELINE))
+        calls.setdefault(agent, {}).setdefault(call, []).append(str(_get(row, "id") or ""))
+    said: list[str] = []
+    left: list[str] = []
+    told = 0
+    for agent, of_agent in calls.items():
+        shown = []
+        last = ""
+        for (tool, asked), ids in sorted(of_agent.items(), key=lambda item: item[0][0]):
+            if told >= _FAILED_TOLD:
+                left += ids
+                continue
+            told += 1
+            times = f" ×{len(ids)}" if len(ids) > 1 else ""
+            words = " ".join(w for w in ("" if tool == last else tool, asked) if w) or tool
+            shown.append(f"{words} [{ids[0]}]{times}")
+            last = tool
+        if shown:
+            said.append(f"{', '.join(shown)} ({agent})")
+    if left:
+        said.append(f"{len(left)} more from [{left[0]}] on")
+    return "; ".join(said)
+
+
+def _asked(args: Any, sample: Iterable[str]) -> str:
+    """A call's own arguments on one line, cut: the texts, without those that name the sample.
+
+    A number bounds an answer and is none of what was asked for.
+    """
+    if not isinstance(args, Mapping):
+        return ""
+    names = [one.lower() for one in sample if one]
+    said = []
+    for value in args.values():
+        text = " ".join(str(value).split()) if isinstance(value, str | list) else ""
+        if not text or value == []:
+            continue
+        if any(one in text.lower() for one in names):
+            continue
+        said.append(text)
+    asked = ", ".join(said)
+    return pack_escaped(asked if len(asked) <= _ASKED_CHARS else asked[: _ASKED_CHARS - 1] + "…")
 
 
 def _index_rows_held(entry: LedgerEntry) -> bool:
@@ -448,6 +560,11 @@ def index_sentence(
     """
     again = f" {read_again};" if read_again else ""
     rows = data.get("rows") if isinstance(data, Mapping) else None
+    if rows == [] and not dropped and not left_out_of(data).get("rows", 0):
+        return (
+            f"function index: [{entry_id}] lists no function: of those found before the analysis "
+            f"none holds artefacts of its own;{again} {SERVED_BY}."
+        )
     if dropped and not isinstance(rows, list):
         return (
             f"function index: [{entry_id}] no: its output was dropped (evidence byte budget);"
