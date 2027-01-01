@@ -634,8 +634,9 @@ class TestTheReport:
         # ``rows_from``) and the tables, facts and digests of their Markdown that print it.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
-        # The build stamps today's date into the report number, and the
-        # version history and each MISP attribute's uuid are derived from it;
+        # The build stamps today's date into the report number and its year
+        # into the copyright line, and the version history and each MISP
+        # attribute's uuid are derived from it;
         # the fixtures were rendered on 2026-10-22, so the build stamps that.
         held = golden["dump"].get("front_matter")
         if held:
@@ -645,6 +646,7 @@ class TestTheReport:
                 front = stamp(builder, report)
                 front.report_date = held["report_date"]
                 front.report_number = held["report_number"]
+                front.copyright = held["copyright"]
                 return front
 
             monkeypatch.setattr(MalwareReportBuilder, "_build_front_matter", _stamped)
