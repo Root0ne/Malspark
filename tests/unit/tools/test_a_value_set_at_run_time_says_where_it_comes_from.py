@@ -367,10 +367,9 @@ class TestASlot:
         assert _first([_to("own"), *KEEP, *handed, *TAKE]) is None
 
     def test_an_address_above_it_handed_on(self) -> None:
-        """An array is filled from its end too, down to where another value stands."""
-        for slot, said in (0x28, _by("own")), (0x20, None):
-            handed = [_slot(RAX, slot), _to("own")]
-            assert _first([_to("own"), *KEEP, *handed, *TAKE]) == said
+        """Code that counts its texts hands an array on by its start; an index may be below none."""
+        handed = [_slot(RAX, 0x20), _to("own")]
+        assert _first([_to("own"), *KEEP, *handed, *TAKE]) == _by("own")
         # lea r8, [rsp+0x20]; mov r9, -1; mov [r8+r9*8], rdx
         over = _raw(bytes.fromhex("4c8d44242049c7c1ffffffff4b8914c8"))
         assert _first([_to("own"), *KEEP, over, *self.OTHER, *TAKE]) is None
@@ -460,6 +459,11 @@ class TestCodeThatDoesNotCountItsTexts:
         assert self._kept_in(0x20, *other) is None
         below = _raw(b"\x50\x59"), _to("own"), _raw(b"\x48\x8b\x44\x24\xf8")  # push rax; pop rcx
         assert self._first(_to("own"), *below) is None  # mov rax, [rsp-8]
+
+    def test_a_slot_below_an_address_handed_on(self) -> None:
+        """An array is filled from its end too, down to where another value stands."""
+        assert self._kept_in(0x28, _store(R8, 0x30), _to("own")) == _by("own")
+        assert self._kept_in(0x28, _to("own")) is None
 
     def test_a_slot_that_is_written_over(self) -> None:
         assert self._kept_in(0x28) == _by("own")

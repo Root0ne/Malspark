@@ -60,11 +60,13 @@ What a value is holds on every path to the call:
   that store runs before the load on every path, and no address the function takes
   reaches it. One in its own frame reaches every slot above it up to the return address,
   and below it the next one the function puts a value of its own in
-  (:meth:`FunctionLists._reaches_down`): an array is filled from its end too. One of an
-  argument on the stack reaches them all. The words a call's arguments stand in are the
-  callee's, and on x86 in code that counts its texts, where results come back on the
-  stack, nothing is said of a slot no store of the run placed. An address below the
-  stack pointer is of no slot yet: code compares it with the end of the stack. A store through a
+  (:meth:`FunctionLists._reaches_down`): an array is filled from its end too. Code that
+  counts its texts hands an array on by its start and its length: there only a store
+  through an index reaches below the place it names. An address of an argument on the
+  stack reaches them all. The words a call's arguments stand in are the callee's, and on
+  x86 in code that counts its texts, where results come back on the stack, nothing is
+  said of a slot no store of the run placed. An address below the stack pointer is of no
+  slot yet: code compares it with the end of the stack. A store through a
   register that holds something unknown ends what is known of every slot of the
   run. In a function with a handler (``Image.has_handler``, on x86 one that stores in the
   chain of them) nothing is said of a slot no store of the run placed: the handler may
@@ -403,6 +405,8 @@ class _Block:
     # the return address, and whether a store may lie anywhere.
     taken: int | None = None
     above: int | None = None
+    # The lowest slot a store of no stated extent begins at.
+    indexed: int | None = None
     unread: bool = False
     # The words of the frame that are a callee's to write at a call.
     called: set[int] = field(default_factory=set)
@@ -699,6 +703,7 @@ class FunctionLists:
             self._unvisited()
         if not self.fits:
             return False
+        indexed: int | None = None
         for block in self.blocks.values():
             self.calls.update(block.calls)
             self._unread |= block.unread
@@ -707,6 +712,7 @@ class FunctionLists:
             self._left = _lower(self._left, block.left)
             self._loads |= block.loads
             self._named |= block.named
+            indexed = _lower(indexed, block.indexed)
             for word, other in block.touched.items():
                 self._touched[word] = other or self._touched.get(word, False)
             for taken in (block.taken, block.above):
@@ -721,7 +727,7 @@ class FunctionLists:
                         held.append(store)
                 if width is None:
                     self._exposed(off)
-        self._reaches_down()
+        self._reaches_down(indexed if self.counted else self._taken)
         self.listing = sorted(at for at, call in self.calls.items() if call.lists)
         if self.listing:
             self._note_written()
@@ -831,20 +837,20 @@ class FunctionLists:
         else:
             self._above = _lower(self._above, off)
 
-    def _reaches_down(self) -> None:
+    def _reaches_down(self, lowest: int | None) -> None:
         """Code that has an address may count down from it, as from the end of an array: so the
-        slots below the lowest one are exposed too, down to the next that the function puts a
+        slots below the ``lowest`` one are exposed too, down to the next that the function puts a
         value of its own in, neither null nor for a call, and that one with them."""
-        if self._taken is None or self._taken == _LOWEST:
+        if lowest is None or lowest == _LOWEST or lowest >= 0:
             return
         below = [
             place * self.word
             for place, stores in self._stores.items()
-            if place * self.word < self._taken
+            if place * self.word < lowest
             and place not in self._called
             and any(store[3] != 0 for store in stores)
         ]
-        self._taken = max(below, default=self._taken)
+        self._taken = _lower(self._taken, max(below, default=lowest))
 
     def _is_exposed(self, off: int) -> bool:
         """Whether such code may write the slot at ``off``.
@@ -1932,6 +1938,8 @@ class _Run:
                 where = _Frame(where.base, where.off + displacement)
                 begun, place = self.block.begun, (where.base, where.off)
                 begun[place] = other or begun.get(place, False)
+                if where.base == 0:
+                    self.block.indexed = _lower(self.block.indexed, where.off)
             self._hands(self.block.handed, self._here, where)
 
     def _lowest_held(self) -> _Frame | None:
