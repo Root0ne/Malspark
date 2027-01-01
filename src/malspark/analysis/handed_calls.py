@@ -26,6 +26,7 @@ from malspark.analysis.program_map import FileText, HandedList, MadeFrom
 
 __all__ = [
     "MADE_SAID",
+    "MARK",
     "by_callee",
     "call_said",
     "callee_said",
@@ -35,11 +36,13 @@ __all__ = [
 ]
 
 MADE = "set at run time"
+# How each such mark begins, by which a line that holds one is known.
+MARK = f"<{MADE}"
 # What a reader of such lines is told once of the marks.
 MADE_SAID = (
     "Where <set at run time> or ? stands, the index has read no one fixed text for an argument "
-    "or more: it is made, loaded or chosen among fixed texts while the program runs; the code at "
-    "the call shows which"
+    "or more: it may be made, loaded, handed in or chosen among fixed texts while the program "
+    "runs, or be fixed bytes that are no plain text; see the code at the call"
 )
 # A text that stands without quotation marks: no white space, no quotation mark and no bracket
 # a mark of ours is written in.
@@ -66,7 +69,7 @@ def _word(text: str, quoted: Callable[[str], str]) -> str:
 def _made(item: MadeFrom | None, quoted: Callable[[str], str], end: str) -> str:
     """A value the file does not fix; ``end`` is what else it may be."""
     if item is None:
-        return f"<{MADE}{end}>"
+        return f"{MARK}{end}>"
 
     def inner(one: _Item) -> str:
         if one is None:
@@ -79,7 +82,7 @@ def _made(item: MadeFrom | None, quoted: Callable[[str], str], end: str) -> str:
         more = [f"{one.left_out} more"] if one.left_out else []
         return ", ".join([*map(inner, one.given), *more])
 
-    return f"<{MADE} from {parts(item)}{end}>"
+    return f"{MARK} from {parts(item)}{end}>"
 
 
 def handed_words(one: HandedList, quoted: Callable[[str], str] = _quoted) -> str:

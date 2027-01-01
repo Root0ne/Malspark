@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.agents.tool_answer_clearing import INDEX_READ_CHARS
-from malspark.analysis.handed_calls import has_a_gap
+from malspark.analysis.handed_calls import MARK, has_a_gap
 from malspark.analysis.program_map import ProgramFunction, ProgramMap, answer_map, row_texts
 from malspark.pipeline.index_lines import (
     NAME_CHARS,
@@ -405,6 +405,7 @@ def _laid_out(
     fresh_rows = [line for line in rows if line not in above]
     kept, _gone = _fitting(fresh_rows, left)
     stand_above = len(own_lines) - len(fresh) + len(rows) - len(fresh_rows)
+    marks = marks and any(MARK in line for line in (*kept_own, *kept))
     lines = [head(bool(kept_own or named)), *kept_own, named, *kept, quiet_line]
     shown = _Shown([x for x in lines if x], len(kept_own), len(kept), quiet_shown)
     return shown, stand_above

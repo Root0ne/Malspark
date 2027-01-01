@@ -23,6 +23,7 @@ from typing import Any
 
 from malspark.analysis.handed_calls import (
     MADE_SAID,
+    MARK,
     by_callee,
     call_said,
     callee_said,
@@ -349,12 +350,11 @@ def _own_line(
     function: ProgramFunction,
     read: ProgramMap,
 ) -> str:
-    """The line of a function of the program's own, within :data:`OWN_LINE_CHARS`."""
+    """The line of a function of the program's own, within :data:`OWN_LINE_CHARS`: its texts
+    alone, since the calls that take them would leave room for fewer."""
     names = [*_name_groups(row, entry_id), *_rule_groups(row, entry_id, labels)]
-    calls = read.lists_of.get(function.address, ())
     texts = [
-        *_call_groups(calls, read, OWN_TEXT_CHARS),
-        *_text_groups(row, entry_id, OWN_TEXT_CHARS, calls),
+        *_text_groups(row, entry_id, OWN_TEXT_CHARS),
         *_table_groups(function.tables),
     ]
     groups = [*texts, *names]
@@ -601,6 +601,7 @@ def index_lines(
     gone = left_out_of(data).get("rows", 0)
     # Whether a line may hold a mark for what the file does not fix.
     marks = any(has_a_gap(one) for one in read.lists)
+    plain = f"{lead}{index_head(data, entry_id, len(own))}"
     first = f"{lead}{index_head(data, entry_id, len(own), marks=marks)}"
     last = [_not_kept(gone, entry_id)] if gone else []
     # An index kept in part lacks calls, so it does not say which functions none reaches.
@@ -620,8 +621,8 @@ def index_lines(
     if own:
         # What stands beside those lines at its longest: they are written whole only where the
         # own functions with no artefact keep their names too.
-        lines = (_bare_line(bare, None, gone), _bare_line(bare, 0, gone))
-        named = max(lines, key=len) if bare else ""
+        of_bare = (_bare_line(bare, None, gone), _bare_line(bare, 0, gone))
+        named = max(of_bare, key=len) if bare else ""
         of_all = len(held_own) + len(other_rows), len(held_own)
         beside = [
             *led,
@@ -629,12 +630,13 @@ def index_lines(
             _rows_left_out(*of_all, entry_id, kept=not gone),
         ]
         own_rows = _own_lines(held_own, entry_id, labels, free - _chars(beside), read)
-        return _with_own_room(
+        lines = _with_own_room(
             _Rows(entry_id, first, own_rows, bare, led, other_rows, last, gone),
             f"{lead}{index_head(data, entry_id, len(own), shown=False)}",
             min(left, BESIDE_OWN_CHARS),
             max_chars,
         )
+        return _marks_told(lines, first, plain)
     room = free - _chars(led)
     if room < 0:
         return None
@@ -644,7 +646,14 @@ def index_lines(
         longest = _rows_left_out(len(other_rows), 0, entry_id, kept=not gone)
         kept, others_gone = _fitting(other_rows, room - len(longest) - 1)
         last = [_rows_left_out(others_gone, 0, entry_id, kept=not gone), *last]
-    return [first, *led, *kept, *last]
+    return _marks_told([first, *led, *kept, *last], first, plain)
+
+
+def _marks_told(lines: list[str] | None, head: str, plain: str) -> list[str] | None:
+    """The lines; where none holds a mark, with the ``plain`` head, which explains none."""
+    if not lines or lines[0] != head or any(MARK in line for line in lines[1:]):
+        return lines
+    return [plain, *lines[1:]]
 
 
 @dataclass

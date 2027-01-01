@@ -118,7 +118,7 @@ __all__ = [
 ]
 
 # The longest note, and the most characters of one text or name in it.
-MAX_NOTE_CHARS = 4_000
+MAX_NOTE_CHARS = 4_500
 # What the calls of one function that are handed texts have beside that, so they take no room
 # from the rest nor from another function's; and the sizes all of them together have, the
 # largest the conversation has room for.
@@ -651,14 +651,14 @@ def _facts(
     named = {*addresses, *asked}
     called = {callee for a in named for callee in held.calls.get(a, ()) if callee != a}
     of_called: dict[int, list[ProgramText]] = {}
-    # What a called function without a name calls itself.
+    # What a called function without a name and without texts calls itself.
     imports: dict[int, tuple[str, ...]] = {}
     for address in addresses:
         function = held.function_at(address)
         name, own = held.name_at(address), function is not None and function.own
         if function is not None and not own and address in called:
             of_called[address] = [text for text in function.texts if text.address not in named]
-            if not name:
+            if not name and not function.texts:
                 imports[address] = held.imports_of.get(function.address, ())
         if name or own or of_called.get(address) or imports.get(address):
             functions.append((address, name, own))

@@ -352,6 +352,15 @@ class TestACountInTheCode:
         body += [_store(0, 0x20), _store(3, 0x28)]
         assert _texts(_rows(body, GO + GLUED)) == []
 
+    def test_a_place_on_the_stack_of_two_paths_does_not_meet_either(self) -> None:
+        # The count stands on the stack at the branch; the skipped code takes the address after
+        # a call and writes something unknown over the count.
+        lea, unknown = _lea(0, DATA + len(GO) + TWO[0]), _store(6, 0x28)
+        skipped = [CALL_NEXT, lea, unknown]
+        size = sum(len(emit(0)) for emit in skipped)
+        body = [_store_count(2, 0x28), _raw(bytes([0x75, size])), *skipped, _store(0, 0x20)]
+        assert _texts(_rows(body, GO + GLUED)) == []
+
     def test_a_jump_over_the_other_side_ends_nothing_at_its_target(self) -> None:
         lea = _lea(10, DATA + len(GO) + TWO[0])
         body = [COUNT_INDEXED, _raw(b"\xeb\x05"), CALL_NEXT, lea, INDEXED]

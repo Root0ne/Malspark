@@ -5,7 +5,7 @@ them, and a decompiler shows ``0x2d2d6e65706f2d2d`` where the program has ``--op
 of the file holds such a text, so no list of its strings has it.
 
 Read is a number of eight bytes, all printable, with four different ones at least: fewer are
-as often a mask or the factor of a division. One of four bytes reads as text by chance, so it
+as often a mask or the factor of a division. Bytes that count up one by one are no text. One of four bytes reads as text by chance, so it
 counts only where the next store goes on right behind it. What the stores behind a number add
 is given with it, as far as the listing shows that they lie right behind. Linear in the
 listing.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 
 __all__ = ["NumberText", "number_texts"]
 
@@ -91,6 +92,12 @@ def _text_of(value: int, width: int) -> str:
     return raw.decode("ascii") if all(0x20 <= b < 0x7F or b in (9, 10, 13) for b in raw) else ""
 
 
+def _says_something(text: str) -> bool:
+    """Not a mask of a few different bytes, nor bytes that count up as test data of a cipher do."""
+    rising = all(ord(b) - ord(a) == 1 for a, b in pairwise(text))
+    return len(set(text)) >= _DIFFERENT and not rising
+
+
 def _goes_on(first: _Store, width: int, store: _Store, length: int) -> bool:
     """Whether ``store`` lies ``length`` bytes behind the place of ``first``."""
     if store.base != first.base:
@@ -125,14 +132,14 @@ def number_texts(listing: str) -> list[NumberText]:
                 break
             behind.append(store.value)
             text += more
-        if len(text) >= 8 and len(set(text)) >= _DIFFERENT:
+        if len(text) >= 8 and _says_something(text):
             known = found.get(first.value)
             if known is None or len(known.text) < len(text):
                 found[first.value] = NumberText(first.value, tuple(behind), text)
     for match in _EIGHT_BYTES.finditer(listing):
         value = int(match.group(1), 16)
         text = _text_of(value, 8)
-        if value not in found and text.isprintable() and len(set(text)) >= _DIFFERENT:
+        if value not in found and text.isprintable() and _says_something(text):
             found[value] = NumberText(value, (), text)
     inside = {value for one in found.values() for value in one.behind} - {
         one.number for one in found.values() if one.behind

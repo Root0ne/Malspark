@@ -403,6 +403,17 @@ class TestTheProgramsOwnFunctionsStandFirst:
         assert "10 plain strings: " in line and "handed texts" not in line
         assert all(f'"{text}"' in line for text in texts) and SERVES_IT_WHOLE not in line
 
+    def test_a_bounded_line_keeps_its_room_for_texts_and_its_head_explains_no_mark(self) -> None:
+        texts = [f"text number {i} " + "y" * 40 for i in range(200)]
+        call = {"at": "0x407010", "callee": "0x409000", "entries": 41, "items": [*texts[:40], None]}
+        plain = {"plain_strings": _texts(*texts)}
+        said = [
+            render_pack([_with_own({0x7000: row})], 6_000).split("\n")
+            for row in (plain, plain | {"text_lists": [call]})
+        ]
+        assert said[0][1] == said[1][1] and "text number 9 " in said[0][1]
+        assert "set at run time" not in "".join(said[1])
+
     def test_the_first_functions_that_call_one_are_named(self) -> None:
         callers = [hex(BASE + 0x7100 + 0x10 * i) for i in range(5)]
         own = {

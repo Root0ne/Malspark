@@ -334,7 +334,8 @@ def test_the_cost_grows_with_the_lists_and_the_listing() -> None:
 
 def test_the_mark_holds_for_a_value_the_code_chooses_between_fixed_texts() -> None:
     assert "made at run time" not in MADE_SAID
-    assert "made, loaded or chosen among fixed texts while the program runs" in MADE_SAID
+    assert "may be made, loaded, handed in or chosen among fixed texts while the" in MADE_SAID
+    assert "or be fixed bytes that are no plain text" in MADE_SAID
 
 
 def test_a_text_that_is_a_question_mark_is_not_taken_for_the_mark() -> None:

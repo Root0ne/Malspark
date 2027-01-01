@@ -155,3 +155,11 @@ def test_a_function_without_a_name_or_a_text_is_said_with_imports_it_calls() -> 
         names={CALLED[1]: "lib.read"},
     )
     assert "that function calls" not in _note(notes, *CALLED[:2])
+
+
+def test_a_function_whose_texts_the_listing_shows_is_not_said_by_its_imports() -> None:
+    # Said by them it would count as said, and its texts would stand beside no later listing.
+    row = {**_row(CALLED[0], "cannot open file"), "imports": [{"name": "ReadIt"}]}
+    notes = _notes(row)
+    assert _note(notes, CALLED[0], body='  puts("cannot open file");\n') == ""
+    assert "cannot open file" in _note(notes, CALLED[0])
