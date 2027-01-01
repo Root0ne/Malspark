@@ -169,12 +169,15 @@ from malspark.reporting.composer_pro import (
     summary_value_violations,
 )
 from malspark.reporting.evidence_bundles import (
+    DROPPED_FILES_FACT,
     EARLIER_LEFT_OUT,
+    EARLIER_VALUES,
     JUDGE_FACTS,
     LATER_LABEL,
     LISTED_FACTS,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
+    PROFILE_FACTS,
     READ_FACTS,
     RULE_DECISIONS,
     RULE_FACTS,
@@ -858,7 +861,7 @@ def _bundle_text(
         lines.extend(_older_line(bundle, above=marked_above))
         lines.extend(_claim_line(c, entries, started) for c in claims)
         if earlier := bundle.get(EARLIER_LEFT_OUT):
-            lines.append(_earlier_line(earlier))
+            lines.append(_earlier_line(earlier, bundle.get(EARLIER_VALUES)))
         lines.append("")
     tools = bundle.get("tool_outputs") or []
     if tools:
@@ -880,6 +883,10 @@ def _older_line(bundle: Mapping[str, Any], *, above: bool) -> list[str]:
     """Which of a section's claims were written before a detonation that reported later."""
     mark = list_mark(map(_older, bundle.get("claims") or []), above=above)
     return [mark] if mark else []
+
+
+# Behind the names of a catalogue group.
+PROFILE_SAYS = " — a grouping of names, no finding on this file"
 
 
 def _facts_part(bundle: Mapping[str, Any]) -> list[str]:
@@ -914,7 +921,8 @@ def _facts_part(bundle: Mapping[str, Any]) -> list[str]:
             lines.append(NO_FACT_RECORDED)
         for k, v in group.items():
             said = _source_note(sources[k]) if k in sources else ""
-            lines.append(f"- {k}: {_fact_line(k, v)}{said}")
+            group_of_names = PROFILE_SAYS if k in PROFILE_FACTS else ""
+            lines.append(f"- {k}: {_fact_line(k, v)}{group_of_names}{said}")
         if heading == RULE_FACTS_HEADING:
             # What the run decided of each technique the rules' tags name.
             decided = bundle.get(RULE_DECISIONS) or {}
@@ -1007,7 +1015,8 @@ FUNCTION_CODE_HEADING = (
     "cite it as written after it):"
 )
 FUNCTION_INDEX_HEADING = (
-    "FUNCTIONS WHOSE CODE ANOTHER SECTION IS SHOWN (cite one as written; its code is not here):"
+    "FUNCTIONS THIS RUN HAS READ, whose code another section shows (cite one as written; "
+    "its code is not here):"
 )
 
 
@@ -1049,6 +1058,18 @@ def _function_head(row: Mapping[str, Any], width: int = 0) -> str:
     )
 
 
+# How much of the claim that names a function its line repeats.
+_CLAIM_START = 80
+
+
+def _claimed_words(claimed: Any) -> str:
+    """What the run says of a function: the claim in force that names it, by its start."""
+    if not claimed:
+        return ""
+    label, claim = claimed
+    return f" — {label}: {_fact_value(marked_cut(claim, _CLAIM_START), sample=True)}"
+
+
 def _functions_elsewhere(bundle: Mapping[str, Any]) -> list[str]:
     """The batch functions another section is shown, a line each."""
     lines: list[str] = []
@@ -1062,6 +1083,7 @@ def _functions_elsewhere(bundle: Mapping[str, Any]) -> list[str]:
                 + (f" — {cites}" if cites else "")
                 + f" — {int(row.get('chars') or 0):,} characters"
                 + f" — shown in {', '.join(row.get('shown_in') or [])}"
+                + _claimed_words(row.get("claimed"))
             )
         lines.append("")
     return lines
@@ -1225,7 +1247,8 @@ def _fact_line(key: str, value: Any) -> str:
     """A section fact's value as its line shows it.
 
     A fact of :data:`PLATFORM_CITED_FACTS` is the platform's own citations,
-    which stay readable; :data:`VALUE_HOLDERS_FACT` maps each of the sample's
+    which stay readable; :data:`DROPPED_FILES_FACT` maps them to the sample's file
+    names, each with the platform's words; :data:`VALUE_HOLDERS_FACT` maps each of the sample's
     values (its ids written out) to the platform's ids that hold it; every
     other fact is the sample's or a tool's text, its ids written out.
     """
@@ -1237,6 +1260,15 @@ def _fact_line(key: str, value: Any) -> str:
                 for held, ids in value.items()
             )
             + "}"
+        )
+    if key == DROPPED_FILES_FACT and isinstance(value, dict):
+        return "; ".join(
+            f"{where}: "
+            + ", ".join(
+                _fact_value(name, sample=True) + (f" ({words})" if words else "")
+                for name, words in rows
+            )
+            for where, rows in value.items()
         )
     return _fact_value(value, sample=key not in PLATFORM_CITED_FACTS)
 
@@ -1283,12 +1315,17 @@ def _captured_view(text: str) -> str:
 ANALYST_CLAIMS_HEADING = "ANALYST CLAIMS ([analyst claim number] claim — evidence):"
 
 
-def _earlier_line(count: int) -> str:
+def _earlier_line(count: int, values: Mapping[str, Sequence[str]] | None = None) -> str:
     said = "claim is" if count == 1 else "claims are"
+    only = "; ".join(
+        f"{label}: {_fact_value(list(held), sample=True)[1:-1]}"
+        for label, held in (values or {}).items()
+    )
     return (
         f"- {count} more analyst {said} not shown: "
         f"{'an earlier wording' if count == 1 else 'each an earlier wording'} of a claim shown "
         "above, which its analyst did not withdraw."
+        + (f" Values only the earlier wording holds, by the claim shown: {only}." if only else "")
     )
 
 
@@ -1537,7 +1574,7 @@ class SelectedFrame:
         return cls(
             section,
             older=_older_line(bundle, above=bool(scope)),
-            earlier=[_earlier_line(earlier)] if earlier else [],
+            earlier=[_earlier_line(earlier, bundle.get(EARLIER_VALUES))] if earlier else [],
             tools=len(bundle.get("tool_outputs") or []),
             functions=_functions_elsewhere(bundle),
             scope=scope,

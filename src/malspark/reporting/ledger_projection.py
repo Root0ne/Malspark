@@ -1290,17 +1290,20 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
             if _canonical(name) in neither:
                 continue
             if _canonical(name) in runtime:
-                row_counts = static.api_capabilities_resolved
+                profile = "api_capabilities_resolved"
                 resolved_rows = True
             elif _canonical(name) in unlisted:
-                row_counts = static.api_capabilities_unlisted
+                profile = "api_capabilities_unlisted"
                 unlisted_rows = True
             else:
-                row_counts = static.api_capabilities
+                profile = "api_capabilities"
                 imported_rows = True
             category = str(row.get("category") or "").strip()
             if category:
+                row_counts: dict[str, int] = getattr(static, profile)
                 row_counts[category] = row_counts.get(category, 0) + 1
+                named = static.api_capability_names.setdefault(profile, {})
+                named.setdefault(category, []).append(name)
         for category, rate in (data.get("behaviour_rates") or {}).items():
             share = (rate or {}).get("seen_on_benign_percent") if isinstance(rate, dict) else None
             if isinstance(share, int | float) and not isinstance(share, bool):

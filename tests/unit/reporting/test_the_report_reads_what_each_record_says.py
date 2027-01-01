@@ -53,7 +53,7 @@ def test_a_false_or_zero_fact_is_shown_and_an_empty_one_is_not() -> None:
         "packing_obfuscation",
         {
             "facts": {
-                "packer_detected": False,
+                "packer_signatures_matched": 0,
                 "static_import_count": 0,
                 "obfuscation_indicators": [],
                 "packer_hint": None,
@@ -61,7 +61,7 @@ def test_a_false_or_zero_fact_is_shown_and_an_empty_one_is_not() -> None:
             }
         },
     )
-    assert "- packer_detected: False" in text
+    assert "- packer_signatures_matched: 0" in text
     assert "- static_import_count: 0" in text
     for empty in ("obfuscation_indicators", "packer_hint", "note"):
         assert empty not in text

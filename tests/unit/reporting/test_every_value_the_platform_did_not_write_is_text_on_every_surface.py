@@ -1118,6 +1118,7 @@ NOT_PRINTED = frozenset(
         "limitation_inventory.failed[].answered[][]",
         "limitation_inventory.failed[].error",
         "limitation_inventory.questions[].agent",
+        "limitation_inventory.questions[].callers[][][]",
         "limitation_inventory.questions[].cites[]",
         "limitation_inventory.questions[].question",
         "limitation_inventory.questions[].reason",

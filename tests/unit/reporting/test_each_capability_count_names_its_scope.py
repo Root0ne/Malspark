@@ -141,9 +141,10 @@ def test_the_section_request_holds_both_scoped_lines_and_no_unscoped_count() -> 
     block = text.split("DETERMINISTIC FACTS:\n", 1)[1].split("\n\n", 1)[0]
     assert block.splitlines() == [
         '- names_in_the_import_table_by_catalogue_group: {"anti_debug": 0, "evasion": 0}'
-        " (source: ev_0010)",
+        " — a grouping of names, no finding on this file (source: ev_0010)",
         "- names_resolved_at_runtime_not_imports_by_catalogue_group:"
-        ' {"anti_debug": 7, "evasion": 4} (source: ev_0011)',
+        ' {"anti_debug": 7, "evasion": 4} — a grouping of names, no finding on this file'
+        " (source: ev_0011)",
     ]
     # No entry of the run is recorded for this rule match, which no parser made.
     tagged = '- evasion_techniques: ["T1622"] (source: T1622: source entry not named)'

@@ -20,7 +20,7 @@ import ipaddress
 import re
 import weakref
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -263,6 +263,16 @@ LATER_LABEL = "later_label"
 WRITTEN_BEFORE = "written_before"
 # How many of a section's claims are left out because the later wording of each is shown.
 EARLIER_LEFT_OUT = "earlier_left_out"
+# And the values only they hold, by the label of the later wording.
+EARLIER_VALUES = "earlier_values"
+# A value in a claim: an address, a quoted text, a dotted name, an address of the network, a
+# path's last part, a number of two digits and more. An entry's id is none.
+_CLAIM_VALUE_RE = re.compile(
+    r"""\b0x[0-9a-fA-F]+\b|`[^`\n]{1,80}`|"[^"\n]{1,80}"|\bev_\d+\b"""
+    r"""|\b[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){1,8}\b|\b\d{2,20}\b"""
+)
+# How many of them one claim's line names; the rest are counted.
+_EARLIER_NAMED = 8
 
 
 def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
@@ -273,7 +283,33 @@ def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
     kept = [c for c in claims if c.get(LATER_LABEL) not in shown or not c.get(LATER_LABEL)]
     if len(kept) == len(claims):
         return bundle
-    return {**bundle, "claims": kept, EARLIER_LEFT_OUT: len(claims) - len(kept)}
+    later = {str(c.get("label")): _routed(c).lower() for c in kept}
+    values: dict[str, list[str]] = {}
+    for claim in claims:
+        label = str(claim.get(LATER_LABEL) or "")
+        if claim in kept or label not in later:
+            continue
+        held = values.setdefault(label, [])
+        for match in _CLAIM_VALUE_RE.finditer(_routed(claim)):
+            value = match.group().strip('`"')
+            if value.startswith("ev_") or value.lower() in later[label] or value in held:
+                continue
+            held.append(value)
+    return {
+        **bundle,
+        "claims": kept,
+        EARLIER_LEFT_OUT: len(claims) - len(kept),
+        EARLIER_VALUES: {
+            label: [*held[:_EARLIER_NAMED], *_more(held, _EARLIER_NAMED)]
+            for label, held in values.items()
+            if held
+        },
+    }
+
+
+def _more(held: Sequence[Any], shown: int) -> list[str]:
+    """``["4 more"]`` where ``held`` has that many past ``shown``, else nothing."""
+    return [f"{len(held) - shown} more"] if len(held) > shown else []
 
 
 def subject_claims(section: str, bundle: Mapping[str, Any]) -> list[str]:
@@ -638,6 +674,8 @@ class FunctionCode:
     notes: list[str] = field(default_factory=list)
     reaches: list[str] = field(default_factory=list)
     shown_in: list[str] = field(default_factory=list)
+    # The claim in force that names the function, by its label and its start.
+    claimed: tuple[str, str] = ("", "")
 
 
 def function_table(
@@ -712,6 +750,15 @@ def function_table(
             by_address.setdefault(address, []).append(row)
         for entry_id in dict.fromkeys(cite.split(" ", 1)[0] for cite in row.cites):
             by_entry.setdefault(entry_id, []).append(row)
+    for claim in claims:
+        # The later of two wordings; the first claim that names the function.
+        if claim.get(LATER_LABEL):
+            continue
+        for address in _named_functions(str(claim["claim"])):
+            for at in (address, *(address + base for base in bases)):
+                for row in by_address.get(at, ()):
+                    if not row.claimed[0]:
+                        row.claimed = (str(claim.get("label") or ""), str(claim["claim"]))
     section_claims = {section: _section_claims(claims, section) for section in _CODE_SECTIONS}
     for section, picked in section_claims.items():
         for claim in picked:
@@ -878,6 +925,7 @@ def _function_index(section: str, table: list[FunctionCode]) -> list[dict[str, A
             "cites": list(row.cites),
             "chars": len(row.code),
             "shown_in": list(row.shown_in),
+            **({"claimed": row.claimed} if row.claimed[0] else {}),
         }
         for row in table
         if section in row.reaches and section not in row.shown_in
@@ -2361,7 +2409,7 @@ RESOLVED_PROFILE_FACT = "names_resolved_at_runtime_not_imports_by_catalogue_grou
 UNLISTED_PROFILE_FACT = "names_the_import_table_does_not_list_by_catalogue_group"
 
 
-class _ImportTableCounts(dict[str, int]):
+class _ImportTableCounts(dict[str, Any]):
     """A section's categories in the import table's profile, or in that of the names it
     does not list.
 
@@ -2371,7 +2419,7 @@ class _ImportTableCounts(dict[str, int]):
     """
 
 
-class _ResolvedNameCounts(dict[str, int]):
+class _ResolvedNameCounts(dict[str, Any]):
     """A section's categories in the profile of the names resolved at runtime.
 
     :func:`is_empty` never reads it: these counts were not among a section's
@@ -2379,7 +2427,7 @@ class _ResolvedNameCounts(dict[str, int]):
     """
 
 
-_PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, int]]], ...] = (
+_PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, Any]]], ...] = (
     (
         IMPORT_TABLE_PROFILE_FACT,
         "api_capabilities",
@@ -2401,8 +2449,15 @@ _PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, int]]], ...] = (
 )
 
 
-def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
-    """``{scope's key: {category: count}}`` for each capability profile the run measured.
+# The capability profiles, whose line says that a group of names is no finding.
+PROFILE_FACTS = frozenset({IMPORT_TABLE_PROFILE_FACT, RESOLVED_PROFILE_FACT, UNLISTED_PROFILE_FACT})
+# How many names of a group a section is shown; the rest are counted.
+_GROUP_NAMES = 12
+
+
+def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, Any]]:
+    """``{scope's key: {category: names}}`` for each capability profile the run measured, the
+    count in place of the names in a report stored without them.
 
     A count of 0 is a finding only where something counted: a profile no
     catalogue answer filled is left out, as an absent key reads "not
@@ -2411,12 +2466,26 @@ def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
     """
     if static is None:
         return {}
-    facts: dict[str, dict[str, int]] = {}
+    facts: dict[str, dict[str, Any]] = {}
     for fact, counts, evidence_ids, scoped in _PROFILE_SCOPES:
         caps = getattr(static, counts, None) or {}
         if caps or getattr(static, evidence_ids, None):
-            facts[fact] = scoped({category: int(caps.get(category, 0)) for category in categories})
+            names = (getattr(static, "api_capability_names", None) or {}).get(counts) or {}
+            facts[fact] = scoped(
+                {
+                    category: _group_names(names.get(category), int(caps.get(category, 0)))
+                    for category in categories
+                }
+            )
     return facts
+
+
+def _group_names(names: Any, count: int) -> Any:
+    """The names a count counts, or the count where the report does not hold each of them."""
+    if not count or not isinstance(names, list) or len(names) != count:
+        return count
+    once = list(dict.fromkeys(names))
+    return [*once[:_GROUP_NAMES], *_more(once, _GROUP_NAMES)]
 
 
 # The section facts a parser or another tool read, or the sandbox recorded, and the counts
@@ -2447,7 +2516,7 @@ READ_FACTS: frozenset[str] = frozenset(
         "high_entropy_sections",
         "packer_matches",
         "packer_hint",
-        "packer_detected",
+        "packer_signatures_matched",
         "static_import_count",
         "static_import_count_is_of_part",
         "strings_typed_as_indicators_count",
@@ -2469,7 +2538,7 @@ READ_FACTS: frozenset[str] = frozenset(
 _FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
     "packer_matches": ("packer_signatures",),
     "packer_hint": ("packer_signatures",),
-    "packer_detected": ("packer_signatures",),
+    "packer_signatures_matched": ("packer_signatures",),
     "high_entropy_sections": ("sections",),
     "static_import_count": ("imports", "delay_imports"),
 }
@@ -2688,9 +2757,9 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
         elif static.packer_hint:
             facts["packer_hint"] = static.packer_hint
         elif static.packer_checked:
-            # Stated where a check answered: "no packer was identified" is a
-            # finding. Where none did, nothing was measured, and nothing is said.
-            facts["packer_detected"] = False
+            # Stated where a check answered, as the matches it found: none is no proof that
+            # the file is not packed. Where none did, nothing was measured or said.
+            facts["packer_signatures_matched"] = 0
         return facts
 
     # The counts below are the capability profile: capa's namespaces on the
@@ -2814,6 +2883,11 @@ def _packer_line(match: dict[str, Any]) -> str:
     return f"{match.get('name')} ({float(confidence):.2f}, {match.get('method')})"
 
 
+# The dropped files by the detonation and entry that list them (:func:`_dropped_by_entry`).
+DROPPED_FILES_FACT = "dropped_files"
+_DETONATION_RE = re.compile(r"d[1-9][0-9]{0,3}")
+
+
 def _payload_facts(report: MalwareReport) -> dict[str, Any]:
     """The carved payloads and the dropped files, as the tools stated them."""
     carved = [
@@ -2821,17 +2895,60 @@ def _payload_facts(report: MalwareReport) -> dict[str, Any]:
         for res in (report.static.embedded_resources if report.static else [])
         if res.get("carved")
     ]
-    dropped = [
-        str(op.get("path") or op.get("name") or "")
-        for op in (report.dynamic.file_operations if report.dynamic else [])
-        if isinstance(op, dict) and op.get("operation") == "write"
-    ]
-    named = [d for d in dropped if d]
+    named = _dropped_by_entry(report)
     return {
         "carved_payloads": carved,
-        "dropped_files": named,
+        DROPPED_FILES_FACT: named,
         **({PRINTED_UNDER_FACT: _FILES_PRINTED_UNDER} if carved or named else {}),
     }
+
+
+def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]:
+    """The dropped files by the detonation and the entry that list them: ``(name, words)``.
+
+    Rows of one name and one content stand once, with their count; a name listed with more
+    than one content says the size of each, and a file that is the submitted one says so.
+    """
+    from malspark.schemas.evidence import ENTRY_ID_RE
+
+    submitted = str(report.identity.hashes.sha256 or "").lower()
+    groups: dict[str, dict[tuple[str, str, str], int]] = {}
+    for op in report.dynamic.file_operations if report.dynamic else []:
+        if not isinstance(op, dict) or op.get("operation") != "write":
+            continue
+        name = str(op.get("path") or op.get("name") or "")
+        if not name:
+            continue
+        marks = [mark for mark in op.get("observed_in") or () if isinstance(mark, dict)]
+        runs = [str(mark.get("detonation") or "") for mark in marks]
+        ids = [str(i) for i in op.get("evidence_ids") or ()]
+        where = [run for run in runs if _DETONATION_RE.fullmatch(run)]
+        where += [i for i in ids if ENTRY_ID_RE.fullmatch(i)]
+        size = "" if op.get("size") is None else str(op["size"])
+        row = (name, str(op.get("sha256") or "").lower(), size if size.isdecimal() else "")
+        rows = groups.setdefault(", ".join(where) or "listed", {})
+        rows[row] = rows.get(row, 0) + 1
+    out: dict[str, list[tuple[str, str]]] = {}
+    for group, rows in groups.items():
+        held = Counter(name for name, _digest, _size in rows)
+        out[group] = [
+            (
+                name,
+                ", ".join(
+                    said
+                    for said in (
+                        f"{times} times" if times > 1 else "",
+                        f"{int(size):,} bytes" if size and held[name] > 1 else "",
+                        "a whole copy of the submitted file"
+                        if digest and digest == submitted
+                        else "",
+                    )
+                    if said
+                ),
+            )
+            for (name, digest, size), times in rows.items()
+        ]
+    return out
 
 
 def is_empty(bundle: dict[str, Any]) -> bool:
@@ -3033,9 +3150,9 @@ def _fact_opens(key: str, value: Any, report: MalwareReport, benign: bool) -> bo
     """Whether one fact is a finding in the file or an act of the sample's own processes."""
     if not value or key in _TECHNIQUE_FACTS or key in _POINTER_FACTS:
         return False
-    if isinstance(value, dict | int | float):  # a count, or counts by group
-        return False
-    if key == "dropped_files":
+    if key != DROPPED_FILES_FACT and isinstance(value, dict | int | float):
+        return False  # a count, or counts by group
+    if key == DROPPED_FILES_FACT:
         return any(
             isinstance(op, dict)
             and op.get("operation") == "write"

@@ -282,14 +282,14 @@ class TestTechnicalSectionsSeeTheirOwnMeasurements:
         itself a finding, where a check for one answered."""
         checked = _report(static=StaticAnalysis(packer_checked=True))
         facts = bundle_for("packing_obfuscation", checked)["facts"]
-        assert facts["packer_detected"] is False
+        assert facts["packer_signatures_matched"] == 0
 
     def test_what_nothing_measured_is_not_stated(self) -> None:
         """No check for a packer answered and no import table was read: neither
         "no packer" nor "no imports" is a finding."""
         for section in ("packing_obfuscation", "string_resolution"):
             facts = bundle_for(section, _report(static=StaticAnalysis()))["facts"]
-            assert not {"packer_detected", "static_import_count"} & set(facts)
+            assert not {"packer_signatures_matched", "static_import_count"} & set(facts)
 
     def test_a_part_of_the_import_tables_is_counted_as_a_part(self) -> None:
         static = StaticAnalysis(
