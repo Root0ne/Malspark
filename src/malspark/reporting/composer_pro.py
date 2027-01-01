@@ -65,6 +65,7 @@ from malspark.reporting.evidence_bundles import (
 )
 from malspark.reporting.models import CapabilityBullet, MalwareReport, TechniqueProcedure
 from malspark.reporting.sentence_ends import FACT_AFTER
+from malspark.reporting.tactic_sections import section_to_fold_into
 from malspark.schemas.evidence import read_text
 
 # ---------------------------------------------------------------------------
@@ -381,19 +382,6 @@ def analyst_bundle(
     raise KeyError(section)
 
 
-# The ATT&CK tactic a statement's technique sits under, and the section of the
-# functionality or command-and-control part that owns its facts.
-_TACTIC_SECTIONS: dict[str, str] = {
-    "TA0003": "persistence_detail",
-    "TA0004": "evasion_antiforensics",
-    "TA0005": "evasion_antiforensics",
-    "TA0112": "evasion_antiforensics",
-    "TA0007": "discovery",
-    "TA0010": "command_and_control",
-    "TA0011": "command_and_control",
-}
-# The section a statement whose tactic names none of the above is folded into.
-_FOLD_DEFAULT = "payloads"
 _LAYER_LABEL = re.compile(r"^\s*[\w.-]+:\s+")
 
 
@@ -402,9 +390,10 @@ def statements_to_fold(report: MalwareReport) -> dict[str, list[dict[str, str]]]
 
     The statements of a technique whose rules matched no import (the ones the
     analyst report's appendix prints where they name a value printed nowhere
-    else): each statement is given to one section, by its
-    technique's tactic, so the section states its facts once, in their place.
+    else): each statement is given to one section, by its technique's tactic
+    (``tactic_sections``), so the section states its facts once, in their place.
     """
+    from malspark.memory.attck_loader import revoked_by, technique_entry
     from malspark.reporting.renderers.markdown import _is_mbc_id, _tactic_key, rules_on_no_import
 
     static = report.static
@@ -415,7 +404,8 @@ def statements_to_fold(report: MalwareReport) -> dict[str, list[dict[str, str]]]
     for cell in sorted(report.capability_matrix, key=_tactic_key):
         if _is_mbc_id(cell.technique_id) or cell.technique_id not in ruled:
             continue
-        section = _TACTIC_SECTIONS.get(str(cell.tactic or "").upper(), _FOLD_DEFAULT)
+        entry = technique_entry(revoked_by(cell.technique_id) or cell.technique_id)
+        section = section_to_fold_into(str(cell.tactic or ""), entry.tactics if entry else ())
         for statement in cell.statements:
             text = _LAYER_LABEL.sub("", str(statement), count=1).strip()
             if not text or text in seen:

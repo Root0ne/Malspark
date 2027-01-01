@@ -178,11 +178,11 @@ class TestTheMatrix:
 
 
 def test_every_tactic_of_the_catalogue_has_its_place_in_the_table_and_a_section() -> None:
-    from malspark.reporting.composer_pro import _TACTIC_SECTIONS
     from malspark.reporting.renderers.markdown import _TACTIC_ORDER
+    from malspark.reporting.tactic_sections import section_to_fold_into
 
     columns = [tactic for tactic, _name in capability_matrix.tactic_order("enterprise")]
     assert columns and set(columns) == set(_TACTIC_ORDER)
     # Two tactics that one release parted from one another stand side by side and are told together.
     assert _TACTIC_ORDER.index("TA0112") == _TACTIC_ORDER.index("TA0005") + 1
-    assert _TACTIC_SECTIONS["TA0112"] == _TACTIC_SECTIONS["TA0005"]
+    assert section_to_fold_into("TA0112") == section_to_fold_into("TA0005")

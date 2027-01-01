@@ -38,6 +38,7 @@ from malspark.reporting.models import (
     NetworkURL,
     is_open_question_section,
 )
+from malspark.reporting.tactic_sections import sections_about
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.schemas.signature_indicators import PROCESS
 from malspark.tools.strings import URL_MAY_END_EARLIER
@@ -226,18 +227,12 @@ _SECTION_CLAIM_KEYWORDS: dict[str, tuple[str, ...]] = {
 # their words mostly says what was looked for, so only what the run found opens them.
 _HIDING_SECTIONS = frozenset({"packing_obfuscation", "persistence_detail", "evasion_antiforensics"})
 
-# The ATT&CK tactics whose techniques a section writes about, by the catalogue's own slugs,
-# and the techniques one section writes about whatever their tactic. A claim reaches a
-# section by what its analyst classified it as first: its sentence may name the act in
-# words no keyword above holds.
-_SECTION_TACTICS: dict[str, frozenset[str]] = {
-    "discovery": frozenset({"discovery"}),
-    "persistence_detail": frozenset({"persistence"}),
-    "evasion_antiforensics": frozenset({"defense-evasion", "stealth", "defense-impairment"}),
-    "communications": frozenset({"command-and-control", "exfiltration"}),
-    "command_and_control": frozenset({"command-and-control", "exfiltration"}),
-}
-# A technique listed here reaches its own section and not its tactic's.
+# A claim reaches a section by what its analyst classified it as first: its sentence may name
+# the act in words no keyword above holds. Which section a tactic belongs to is said in
+# ``tactic_sections``; the section of channel rows shares the subject of the prose beside it.
+_SAME_SUBJECT = {"communications": "command_and_control"}
+# The techniques one section writes about whatever their tactic: each reaches that section
+# and not its tactic's.
 _SECTION_TECHNIQUES: dict[str, frozenset[str]] = {
     "packing_obfuscation": frozenset({"T1027", "T1140"}),
     "encryption_scheme": frozenset({"T1486"}),
@@ -3024,7 +3019,7 @@ def _is_about(section: str, technique_id: str) -> bool:
     if base in _OWN_SECTION:
         return base in _SECTION_TECHNIQUES.get(section, frozenset())
     entry = technique_entry(technique_id)
-    return entry is not None and not _SECTION_TACTICS.get(section, frozenset()).isdisjoint(
+    return entry is not None and _SAME_SUBJECT.get(section, section) in sections_about(
         entry.tactics
     )
 
