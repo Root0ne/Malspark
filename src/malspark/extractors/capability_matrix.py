@@ -1635,7 +1635,8 @@ class TechniqueQuestion:
     ``""`` otherwise. ``offered`` is the code read on the routines its claims
     and cited entries name that none of them cites
     (``extractors.act_rows.ReadCode``), when the question was built with the
-    ledger.
+    ledger. ``own_commands`` is the whole commands of the program's own code its claims
+    speak of (``reporting.own_command_words.claimed_commands``).
     """
 
     technique_id: str
@@ -1647,6 +1648,7 @@ class TechniqueQuestion:
     claim_entries: dict[str, list[str]] = field(default_factory=dict)
     foreign: str = ""
     offered: list[OfferedEntry] = field(default_factory=list)
+    own_commands: list[str] = field(default_factory=list)
 
 
 def technique_review(stix_output: dict[str, Any] | None) -> TechniqueReview | None:

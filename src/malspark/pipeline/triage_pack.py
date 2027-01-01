@@ -3808,7 +3808,8 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
 
     The function index's lines come after the job's own, in a room beside
     ``max_chars`` (:func:`_with_index`): every other line reads as it would
-    with no index.
+    with no index. So does the line behind them all on the whole commands of the
+    program's own code (``reporting.own_command_words``).
     """
     return _pack_and_index_chars(entries, max_chars, later_chars)[0]
 
@@ -3816,7 +3817,8 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
 def _pack_and_index_chars(
     entries: list[LedgerEntry], max_chars: int, later_chars: int | None = None
 ) -> tuple[str, int]:
-    """:func:`render_pack`, and how many characters of it list the function index's functions."""
+    """:func:`render_pack`, and how many characters of it list the function index's functions
+    and the commands read off it."""
     first, later = _by_detonation(entries)
     own, listed, _unsaid = _own_and_index(first, max_chars, counts_said=bool(later))
     own = _with_rows_listed(own, first, max_chars, listed)
@@ -3831,6 +3833,12 @@ def _pack_and_index_chars(
             _LAUNCH_VALUES_HELD.reset(in_code)
             _WORDS_ROOM.reset(token)
         own = "\n".join(part for part in (own, rest) if part)
+    from malspark.reporting.own_command_words import pack_line
+
+    commands = pack_line(entries)
+    if commands:
+        own = f"{own}\n{commands}" if own else commands
+        listed += len(commands) + 1
     return own, listed
 
 
