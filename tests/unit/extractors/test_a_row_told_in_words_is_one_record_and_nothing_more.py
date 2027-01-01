@@ -337,8 +337,27 @@ class TestASignaturesEvent:
             "Deletes itself: a.exe (process 84, pid 4520, in the sample's process tree)",
         ],
     )
-    def test_any_other_is_refused_as_before(self, row: str) -> None:
-        assert _checked(SIGNATURES, row).refused
+    def test_any_other_is_not_found(self, row: str) -> None:
+        assert not _checked(SIGNATURES, row).found
+
+    @pytest.mark.parametrize(
+        ("row", "stands"),
+        [
+            (f"Lists drives: b.exe (process 87): {OPENED}; ioc=\\??\\E:", True),
+            (f"Writes into a process: a.exe -> b.exe: {WROTE}", True),
+            (f"b.exe (pid 7): {OPENED}", True),
+            ("Lists drives (it looks for every drive of the machine), seen 25 times", False),
+            ("r1/sig:2 indicator: process 86 b.exe (Lists drives), times 2", False),
+            ("Deletes itself: a.exe (process 84, pid 4520)", False),
+            # What another signature was seen on is not this one's event.
+            (f"Deletes itself: a.exe (process 84), {OPENED}", False),
+            ('{"signature": "Lists drives", "severity": 9}', False),
+        ],
+    )
+    def test_a_name_told_with_other_words_shows_no_act(self, row: str, stands: bool) -> None:
+        why = "" if stands else "the row it copied was not found in ev_0001"
+        checked = _checked(SIGNATURES, row)
+        assert checked == RowCheck(why, False, ROW_NOT_FOUND if stands else "")
 
     @pytest.mark.parametrize(
         ("row", "found"),
@@ -360,7 +379,7 @@ class TestASignaturesEvent:
         ]
         checked = _checked(_entry("sandbox_signatures", {"items": items}), row)
 
-        assert (checked == RowCheck()) is found and checked.refused is not found
+        assert (checked == RowCheck()) is found and checked.found is found
 
     @pytest.mark.parametrize(
         ("more", "row"),
@@ -393,7 +412,7 @@ class TestASignaturesEvent:
     def test_what_it_was_done_on_is_never_who_did_it(self, more: Any, row: str) -> None:
         held = {"signature": "S", "description": OPENED, "process": ACTOR, **more}
 
-        assert _checked(_entry("sandbox_signatures", {"indicators": [held]}), row).refused
+        assert not _checked(_entry("sandbox_signatures", {"indicators": [held]}), row).found
 
     def test_a_record_of_two_processes_is_not_told_so(self) -> None:
         held = {"signature": "S", "description": WROTE, "process": {**ACTOR, "ppid": 7}}
@@ -408,11 +427,11 @@ class TestASignaturesEvent:
             f"S: target pid 3500 (a.exe): {WROTE}",
             f"S: C:\\c.exe target b.exe: {WROTE}",
         ):
-            assert _checked(two, said).refused, said
+            assert not _checked(two, said).found, said
         assert _checked(one, f"S: {WROTE}: a.exe (process 84, pid 4520, ppid 7)") == RowCheck()
         # What stands behind the parent's number would be the parent's.
         for said in (row, f"S: parent pid 7: {WROTE}", f"S: {WROTE} (parent pid 7 a.exe)"):
-            assert _checked(one, said).refused, said
+            assert not _checked(one, said).found, said
 
     def test_a_rule_s_match_is_not_read_so(self) -> None:
         held = {"matches": [{"rule": "Starts a tool", "matched_fields": {"command_line": EVENT}}]}
@@ -421,6 +440,10 @@ class TestASignaturesEvent:
         )
 
         assert _checked(entry, f"Starts a tool, on {EVENT}, blocked") != RowCheck()
+        # Its value is what the rule was seen on, its name alone shows nothing.
+        entry = _entry("sigma_match_sandbox", held)
+        assert _checked(entry, f"Starts a tool, on {EVENT}, blocked").note == ROW_NOT_FOUND
+        assert _checked(entry, "Starts a tool, twice").refused
 
 
 SHARES = "\\REGISTRY\\MACHINE\\SYSTEM\\Services\\Server\\Parameters\\NullShares = 73796e63"
@@ -488,8 +511,7 @@ class TestAMarkOfSomethingLeftOut:
         ],
     )
     def test_leaves_what_is_written_to_be_one_record_s(self, row: str) -> None:
-        refused = _checked(WRITES, row).refused
-        assert refused == "the row it copied was not found in ev_0001"
+        assert _checked(WRITES, row) == RowCheck("", False, ROW_NOT_FOUND)
 
     def test_in_a_command_is_read_by_its_beginning(self) -> None:
         for row in (

@@ -373,12 +373,12 @@ class TestWhatTheJudgeWasShown:
         assert _check(entry, self.MARK) == RowCheck("", False, ROW_SHORTENED)
         assert "the entry is stored shortened" in judge_row_note("ev_0001", ROW_SHORTENED)
 
-    def test_a_row_in_no_part_of_a_whole_signature_answer_does_not(self) -> None:
+    def test_a_row_in_no_part_of_a_whole_signature_answer_is_told_as_not_found(self) -> None:
         entry = _entry(
             {"indicators": [{**self.MARK, "description": "x y z"}]}, "sandbox_signatures"
         )
 
-        assert _check(entry, self.MARK).refused == "the row it copied was not found in ev_0001"
+        assert _check(entry, self.MARK) == RowCheck("", False, ROW_NOT_FOUND)
 
 
 def _item(kind: str, **fields: Any) -> dict[str, Any]:
@@ -495,7 +495,7 @@ class TestASmallChangeInTheCopy:
     def test_the_pieces_of_a_cut_row_stand_in_one_row(self, row: str) -> None:
         entry = _entry(self.HELD, "sandbox_signatures")
 
-        assert _check(entry, row).refused == "the row it copied was not found in ev_0001"
+        assert _check(entry, row) == RowCheck("", False, ROW_NOT_FOUND)
 
     @pytest.mark.parametrize("flag", ['"started": true', '"exit_code": 0', '"marked": false'])
     def test_a_copy_with_a_lost_escape_and_a_flag_is_found(self, flag: str) -> None:
