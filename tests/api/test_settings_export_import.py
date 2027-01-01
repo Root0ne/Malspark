@@ -56,7 +56,8 @@ def test_export_omits_secrets_and_lists_their_names(client):
     exported_at = datetime.fromisoformat(body["exported_at"])
     assert exported_at.tzinfo is not None
     assert exported_at.utcoffset() == UTC.utcoffset(None)
-    assert "1234" not in r.text
+    # The moment of the export can hold any digits.
+    assert "1234" not in r.text.replace(body["exported_at"], "")
 
 
 def test_export_skips_a_stored_but_read_only_key(client):
