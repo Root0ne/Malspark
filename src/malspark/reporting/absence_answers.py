@@ -13,6 +13,8 @@ readers check the answer, never choose the sentence:
 - :func:`quote_stands` says whether a kept sentence's quote stands in a source
   the answer names (:func:`quote_too_short`: one shorter than the floor stands
   nowhere), and :func:`carries_negation` whether it states an absence;
+- :func:`leaves_unsettled` says whether a clause tells only what the analysis did not read
+  or which question it leaves open (``reporting.open_points``);
 - :func:`failure_counts` reads the number a sentence gives failed calls, and
   :func:`count_disagrees` holds it to the ledger's count.
 
@@ -132,7 +134,7 @@ def content_words(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-class _Said:
+class Said:
     """A rewrite clause's words, read so a word of an absence is found in it whole or by
     a shared beginning (:data:`_STEM_FLOOR`), in time linear in the words."""
 
@@ -156,7 +158,7 @@ class _Said:
 
 
 def spellings_held(word: str) -> Iterator[str]:
-    """The :attr:`_Said.spellings` of which a text has one where it holds ``word``."""
+    """The :attr:`Said.spellings` of which a text has one where it holds ``word``."""
     yield word
     if len(word) >= _STEM_FLOOR:
         yield f"{word}*"
@@ -207,14 +209,14 @@ def _prefix_denied(clause: str) -> frozenset[str]:
 
 def shares_words(text: str, words: frozenset[str], least: int) -> bool:
     """Whether ``text`` holds at least ``least`` of ``words``, whole or by a shared
-    beginning (:class:`_Said`)."""
+    beginning (:class:`Said`)."""
     return said_of(text).count(words) >= least
 
 
 @lru_cache(maxsize=1024)
-def said_of(text: str) -> _Said:
-    """The words of ``text`` as :class:`_Said` reads them, read once per text."""
-    return _Said(content_words(text))
+def said_of(text: str) -> Said:
+    """The words of ``text`` as :class:`Said` reads them, read once per text."""
+    return Said(content_words(text))
 
 
 def absence_subject(sentence: str) -> frozenset[str]:
@@ -555,6 +557,272 @@ def reading_denied_in(text: str) -> str:
     return text[begin : found.end() + (after.start() if after else len(text))]
 
 
+# A verb of a statement: an auxiliary, or a verb with its object behind it.
+STATING_VERB = re.compile(
+    r"\b(?:is|are|was|were|has|have|had|does|do|did|can|cannot|could|may|might|will|would|remains?)\b"
+    r"|\b[a-z]{2,}(?:s|ed)\s+(?:the|an?|its|their|this|that|these|no|all|each|every|any|both|one|two"
+    r"|three)\b"
+)
+# The forms of what the analysis itself leaves open. Each is told by its whole clause, from
+# its first word to its last, so what is not one of them stays: a caveat on a finding or a value
+# ("its validity is not confirmed"), a behaviour denied ("persistence is not established"), and
+# what a program or a run does ("the value was not read by the service").
+_ADVERBS = r"(?:(?:\w+ly|yet|also|therefore|here)\s+){0,2}"
+_NOT_DONE = rf"(?:(?:was|were)\s+{_ADVERBS}not|ha(?:s|ve)\s+not\s+been)\s+{_ADVERBS}"
+# Where a reading ended, or where an answer was looked for. Any other word behind the verb ("by",
+# "from", "before", "against") tells of something else than the analysis.
+_WHAT_WAS_READ = (
+    r"(?:(?:static|available|analy[sz]ed|sandbox|listed)\s+)?(?:analysis|evidence|record|listings?"
+    r"|entry|entries|material|rows|decompil\w+|disassembly{})"
+    r"(?:\s+(?:read|examined|reviewed|shown))?(?:\s+alone)?"
+)
+_TO_ITS_END = (
+    r"(?:\s+(?:here|yet|fully|further|statically|in\s+(?:full|detail)|either\s+way"
+    r"|for\s+(?:(?:its|their|the)\s+)?(?:[\w-]+\s+)?(?:contents?|purpose)"
+    rf"|(?:in|from)\s+(?:(?:the|any)\s+)?{_WHAT_WAS_READ.format('|file|sample|code')}"
+    # What the sample itself does not do is no reading: "not shown by the sample".
+    rf"|by\s+(?:(?:the|any)\s+)?{_WHAT_WAS_READ.format('')}"
+    r"|in\s+this\s+(?:analysis|evidence|report|section|run)))*[\W_]*\Z"
+)
+# What opens a question. One on "who" asks whose work a thing is, and stays.
+_ASKS = r"(?:whether|how|what|which|where|when|why)"
+# First, a reading that was not made, of what an analysis reads.
+_READ_MATTER = (
+    r"(?:code(?:\s+paths?)?|listings?|decompil(?:es?|ations?)|disassembl(?:y|ies)|instructions?"
+    r"|bytes|rows?|contents?|texts?|strings?|tables?|captures?|flows|tasks?|bod(?:y|ies)|routines?"
+    r"|functions?|callers?|callees?|(?:call\s+)?sites?|decodings?|indicators?|checks?|regions?"
+    r"|outputs?|(?:dropped|carved)\s+(?:files?|items?)|FUN_\w+)"
+)
+_READ = r"(?:read|examined|traced|fetched|reviewed|inspected|analy[sz]ed|measured)"
+# "The evidence read": what of a listing the analysis came to see.
+_READ_PART = (
+    r"(?:the\s+|any\s+)?(?:evidence|material|record|listings?|code|decompil\w+|disassembly)\s+"
+    r"(?:read|examined|reviewed)"
+)
+_READING_GAP = re.compile(
+    r"\W*(?P<of>(?:(?!(?:of|that)\b)[\w.'/-]+\s+){0,6}?"
+    rf"{_READ_MATTER}(?:(?:,|\s+(?:of|that|at|in|for|behind|and|or))\s[^;:]{{1,200}}?)?"
+    r"|(?:most|much|some|the\s+rest|parts?)\s+of\s+(?:[\w.'/-]+\s+){0,4}?"
+    rf"{_READ_MATTER}|which|this)(?:\s+(?:itself|themselves))?\s+{_NOT_DONE}{_READ}{_TO_ITS_END}"
+    rf"|\W*no\s+(?P<no>(?:[\w.'/-]+\s+){{0,3}}?{_READ_MATTER}"
+    r"(?:\s+(?:of|in|for|at)\s[^;:]{1,200}?)?)"
+    rf"\s+(?:was|were)\s+{_ADVERBS}{_READ}{_TO_ITS_END}"
+    # What the part of the record that was read does not hold.
+    rf"|\W*(?P<held>(?!(?:{_ASKS}|this|that|it|neither|they)\b)[^;:]{{1,300}}?)\s+(?:is|are|was|were)\s+not\s+"
+    rf"(?:(?:in|among|within|part\s+of)|(?:shown|stated|named|given|listed|described)\s+(?:in|by))\s+{_READ_PART}{_TO_ITS_END}"
+    rf"|\W*(?P<un>(?:[\w.'/-]+\s+){{0,6}}?{_READ_MATTER})\s+(?:is|are|was|were|remains?)\s+unread[\W_]*\Z"
+    # Only an analysis decompiles, whatever it is that was not.
+    rf"|\W*(?P<any>[^;:]{{0,200}}?)\s*\b{_NOT_DONE}(?:decompiled|disassembled){_TO_ITS_END}"
+    rf"|\W*(?P<code>(?:[\w.'/-]+\s+){{0,6}}?(?:code|bod(?:y|ies)|listings?))\s+{_NOT_DONE}"
+    rf"(?:recovered|resolved){_TO_ITS_END}",
+    re.IGNORECASE,
+)
+# Second, a question without an answer. "Not confirmed" and "not verified" are said of a claim
+# and are no such words.
+_ANSWERED = (
+    r"(?:established|settled|determined|ascertained|known(?!\s+to\b)|shown|stated|given|recorded"
+    r"|identified|explained|described|resolved|recovered|named|clear)"
+)
+_NO_ANSWER = (
+    rf"(?:(?:is|are|was|were|remains?|has\s+been)\s+{_ADVERBS}(?:not\s+(?:been\s+)?{_ADVERBS}{_ANSWERED}"
+    r"|(?:an\s+)?open(?:\s+(?:question|point))?|un(?:known|clear|resolved|settled|determined"
+    r"|established))"
+    # What cannot be recovered, resolved or named may be a finding on the file.
+    rf"|(?:cannot|could\s+not|can\s+not)\s+be\s+{_ADVERBS}"
+    r"(?:established|settled|determined|ascertained|known(?!\s+to\b)))"
+)
+_ANALYSIS = (
+    r"(?:we|(?:the\s+)?(?:(?:static|available|analy[sz]ed)\s+)?(?:analysis|evidence|record|listings?"
+    r"|material|entry|entries|decompil\w+|disassembly)"
+    r"|the\s+(?:static|analy[sz]ed)\s+file|this\s+(?:analysis|report|section|subsection)"
+    r"|the\s+(?:analy[sz]ed|examined|decompiled)\s+code|the\s+code\s+(?:read|examined|shown))"
+    rf"\s+(?:do(?:es)?|did|could|can)\s*not\s+{_ADVERBS}"
+)
+# The end of a clause that says something has no answer or was not read.
+_OPEN_END = re.compile(
+    rf"\s(?:{_NO_ANSWER}|{_NOT_DONE}(?:{_READ}|decompiled|disassembled|recovered|resolved))"
+    rf"{_TO_ITS_END}",
+    re.IGNORECASE,
+)
+# A question written as one: what leads up to it, if anything does, and its first word.
+_QUESTION = re.compile(
+    rf"\W*(?P<lead>it\s+{_NO_ANSWER}\s+|{_ANALYSIS}(?:show|state|say|tell|give|record|explain"
+    rf"|identify|describe|establish|settle|determine|resolve)\s+)?{_ASKS}\b",
+    re.IGNORECASE,
+)
+# The same question put as a noun: "its role is not established", "the target is unknown". "The
+# use of" a thing is a behaviour.
+_QUESTION_NOUN = (
+    r"(?:use(?!\s+of\b)|purpose|role|meaning|contents?|targets?|mechanism|path|destination|names?"
+    r"|APIs?)"
+)
+_OPEN_NOUN = re.compile(
+    rf"\W*(?P<before>(?:the|its|their|these|those)\s+(?:[\w.'/-]+\s+){{0,4}}?)"
+    rf"{_QUESTION_NOUN}(?P<behind>(?:\s[^;:]{{1,200}}?)?)\s+{_NO_ANSWER}{_TO_ITS_END}"
+    rf"|\W*{_ANALYSIS}(?:name|show|state|give|establish|identify|describe|record)\s+"
+    rf"(?:them[\W_]*\Z|(?:the|its|their)\s+(?:[\w.'/-]+\s+){{0,4}}?{_QUESTION_NOUN}\b)",
+    re.IGNORECASE,
+)
+# What is an open point only behind another clause. A conclusion: as a sentence of its own it may
+# deny a behaviour. One on a pronoun is a caveat on what was just said.
+CONCLUDES = re.compile(
+    r"^(?!\W*(?:this|that|it|which|neither|they)\s+(?:is|are|was|were|remains?)\b).*"
+    rf"\s{_NO_ANSWER}{_TO_ITS_END}"
+    r"|^\W*(?:it|they|the\s+(?:\w+\s+)?file)\s+(?:do(?:es)?|did)\s+not\s+(?:show|state|say|tell)"
+    rf"\s+{_ASKS}\b",
+    re.IGNORECASE | re.DOTALL,
+)
+# A reason: something was not available.
+NOT_AT_HAND = re.compile(
+    rf"\s(?:is|are|was|were)\s+(?:not\s+available|unavailable){_TO_ITS_END}", re.IGNORECASE
+)
+# What follows without a word of the analysis: "so no deletion is shown".
+NOTHING_SHOWN = re.compile(
+    r"\b(?:no|not)\s[^,;]{0,160}?\b(?:shown|stated|described|established)\b", re.IGNORECASE
+)
+
+# The guard. A claim: whose work a file is, what it is called, whether it does harm, whether a
+# signature or a cipher is the one named, and how a run came out.
+_ON_A_CLAIM = re.compile(
+    r"\b(?:who(?:m|se)?|attribut\w+|actors?|operators?|compan(?:y|ies)|campaigns?|famil(?:y|ies)"
+    r"|variants?|same\s+build|labels?|malicious|benign|signatures?|signers?|certificates?|valid"
+    r"|validity|curves?|ciphers?|outcomes?|verdict)\b",
+    re.IGNORECASE,
+)
+# What is said of a thing beside what is open on it: "the routine, which writes to the disk, …".
+_ASIDE = re.compile(r",\s+(?:an?|the|both|which|who|whose)\s", re.IGNORECASE)
+# A run: what happened in it, asked with a word of the past, or whether it can.
+_OF_WHAT = re.compile(r"\b(?:whether|what|which|how\s+(?:many|much))\b", re.IGNORECASE)
+_HAPPENED = re.compile(
+    r"\b(?:was|were|did|had|ran|took|came|went|left|wrote|began|made|sent"
+    r"|(?<!\bis\s)(?<!\bare\s)(?<!\bbe\s)\w{2,}ed)\b",
+    re.IGNORECASE,
+)
+_WHETHER = re.compile(r"\bwhether\b", re.IGNORECASE)
+_HAPPENS = re.compile(
+    r"\b(?:(?:succeed|complete|work|run|happen|occur|answer|respond)s?|gets?|able)\b", re.IGNORECASE
+)
+_WHOSE = re.compile(r"\b(?:which|what|whose)\s+(?:process|task|program)\w*\b", re.IGNORECASE)
+_ON_A_CONDITION = re.compile(
+    r"(?<!\band\s)(?<!\bor\s)(?<!\bor\sfrom\s)\b(?:if|unless|until|when|where|while)\b",
+    re.IGNORECASE,
+)
+_SAID_BY_A_TEXT = re.compile(
+    r"\b(?:says?|said|tells?|told|warns?|warned|claims?|claimed)\b"
+    r"|\b(?:shows?|showed|checks?|checked|states?|stated|reports?|reported|notes?|ensures?)\s+that\b",
+    re.IGNORECASE,
+)
+
+
+# The words that name nothing of the file: what an open point is made of, how the file came to
+# the analysis, and what stands between.
+_OF_THE_FORM = re.compile(
+    rf"(?:{_READ}|{_READ_MATTER}|{_QUESTION_NOUN}|{_ANSWERED}|decompiled|disassembled|traced"
+    r"|(?:establish|settle|determine|ascertain|know|show|state|give|record|identif|explain"
+    r"|describ|resolv|recover|nam|examin|list|measur)\w{0,4}"
+    r"|(?:un)?(?:available|clear|known|resolved|settled|determined|established|read))",
+    re.IGNORECASE,
+)
+_NAME_NOTHING = frozenset(
+    (
+        "arrived came context delivered delivery environment first found obtained origin "
+        "provenance reached received seen source surrounding vector "
+        "actually analysis carried either evidence file further hold holds index itself made "
+        "material open part performed place program question reason report run sample section "
+        "since still themselves though used way whose why"
+    ).split()
+)
+# The most characters an ending of a verb or a noun has ("ing").
+_ENDING = 3
+
+
+def names_unsaid(text: str, said: Said) -> bool:
+    """Whether ``text`` names what ``said`` does not: "why the sample stops the backup service"
+    tells that it does, and may be the one place that says so."""
+
+    def told(word: str) -> bool:
+        # In any of its forms: "dropped" where a text says "drops".
+        stem = word[: max(_STEM_FLOOR, len(word) - _ENDING)]
+        return (
+            word in _NAME_NOTHING
+            or _OF_THE_FORM.fullmatch(word) is not None
+            or said.holds(word)
+            or f"{stem}*" in said.spellings
+        )
+
+    return not all(told(part) for word in content_words(text) for part in word.split("-"))
+
+
+def leaves_unsettled(clause: str, *more: re.Pattern[str]) -> bool:
+    """Whether ``clause`` says only that the analysis did not read something
+    (:data:`_READING_GAP`) or that a question is open, asked as one (:data:`_QUESTION`) or put as
+    a noun (:data:`_OPEN_NOUN`). ``more`` are the forms its place in the sentence allows beside
+    these (:data:`CONCLUDES`, :data:`NOT_AT_HAND`, :data:`NOTHING_SHOWN`). Whatever its form, a
+    clause on a claim, a run, a condition or what a text says is none (:func:`_says_more`)."""
+    return not _says_more(clause) and (
+        _not_read(clause)
+        or _asks_openly(clause)
+        or _names_a_question(clause)
+        or any(form.search(clause) for form in more)
+    )
+
+
+def _says_more(clause: str) -> bool:
+    """Whether what ``clause`` leaves open, read without the words that say so, is a claim, what
+    happened in a run, holds an aside, or hangs on a condition or on what a text says."""
+    about = _OPEN_END.sub("", clause)
+    asked = _QUESTION.match(about)
+    rest = about[asked.end() :] if asked else about
+    return bool(
+        _ON_A_CLAIM.search(rest)
+        or _ASIDE.search(rest)
+        or _asks_of_a_run(about)
+        or _OBSERVATION_FRAME.search(rest)
+        or depends_or_is_said(rest)
+    )
+
+
+def _asks_of_a_run(about: str) -> bool:
+    """Whether a question is on what happened in a run, or on whose doing it was."""
+    of, whether = _OF_WHAT.search(about), _WHETHER.search(about)
+    return bool(
+        (of and _HAPPENED.search(about, of.end()))
+        or (whether and _HAPPENS.search(about, whether.end()))
+        or _WHOSE.search(about)
+    )
+
+
+def _not_read(clause: str) -> bool:
+    """Whether ``clause`` is a reading that was not made, and states nothing of its matter."""
+    gap = _READING_GAP.match(clause)
+    if gap is None:
+        return False
+    # "Routines that no code calls": the word behind "that" has no object here.
+    of = next((said for said in gap.groups() if said), "").replace(" that ", ", ")
+    return STATING_VERB.search(of) is None
+
+
+def _asks_openly(clause: str) -> bool:
+    """Whether ``clause`` is a question without an answer, by what leads up to it or its end."""
+    asked = _QUESTION.match(clause)
+    if asked is None or asked["lead"]:
+        return asked is not None
+    end = _OPEN_END.search(clause, asked.end())
+    return end is not None and bool(clause[asked.end() : end.start()].strip())
+
+
+def _names_a_question(clause: str) -> bool:
+    """Whether ``clause`` leaves open what a noun asks for, and states nothing beside it."""
+    noun = _OPEN_NOUN.match(clause)
+    return noun is not None and not any(STATING_VERB.search(of) for of in noun.groups() if of)
+
+
+def depends_or_is_said(text: str) -> bool:
+    """Whether ``text`` names a condition or what some text says: what follows in the same
+    sentence may hang on it."""
+    return bool(_ON_A_CONDITION.search(text) or _SAID_BY_A_TEXT.search(text))
+
+
 def denied_groups(sentence: str) -> frozenset[str]:
     """The own words of each item a sentence denies something of (:func:`_group`)."""
     return frozenset(word for item in _denied_items(sentence) for word in item.group)
@@ -639,7 +907,7 @@ class _Clauses:
     clauses the rewrite writes."""
 
     def __init__(self) -> None:
-        self.said: list[tuple[_Said, _Said]] = []
+        self.said: list[tuple[Said, Said]] = []
         self.seen: set[frozenset[str]] = set()
         self.index: dict[str, list[int]] = {}
 
@@ -648,12 +916,12 @@ class _Clauses:
         if words in self.seen:
             return
         self.seen.add(words)
-        self.said.append((_Said(words), _Said(_prefix_denied(clause))))
+        self.said.append((Said(words), Said(_prefix_denied(clause))))
         place = len(self.said) - 1
         for stem in {_stem(word) for word in words}:
             self.index.setdefault(stem, []).append(place)
 
-    def sharing(self, words: Iterable[str]) -> list[tuple[_Said, _Said]]:
+    def sharing(self, words: Iterable[str]) -> list[tuple[Said, Said]]:
         """The clauses sharing a word's beginning with ``words``, in the order they stand,
         at most :data:`_COMPARED_CLAUSES` of them; each posting is read until then."""
         found: set[int] = set()

@@ -2558,6 +2558,22 @@ class UnnamedStatement(BaseModel):
     paragraph_cites: list[str] = Field(default_factory=list)
 
 
+class OpenPoint(BaseModel):
+    """What the analysis left open, taken out of a section's prose (``reporting.open_points``).
+
+    ``where`` is the place it stood in, ``text`` the sentence or the clause as written, ``left``
+    what stayed of its sentence, and ``cites`` the entries its sentence cites that ``text`` does
+    not name itself.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    where: str
+    text: str
+    left: str = ""
+    cites: list[str] = Field(default_factory=list)
+
+
 class ClaimNotDiscussed(BaseModel):
     """An analyst claim in force whose code locations or API names the body does not name.
 
@@ -3329,6 +3345,10 @@ class MalwareReport(BaseModel):
     statements_without_entry: list[UnnamedStatement] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # What the analysis left open, taken out of the sections' prose once it was finished
+    # (``reporting.open_points``), which the bundle lists. Left out of the dump when empty: a
+    # report stored before the field existed prints as it did.
+    open_points: list[OpenPoint] = Field(default_factory=list, exclude_if=lambda value: not value)
     # Per matched rule a claim in force doubts or denies, those claims by their labels
     # (``pipeline.rule_match_statements.denials_by_rule``), printed in the rule's
     # rows. Left out of the dump when empty.
