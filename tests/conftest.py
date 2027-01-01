@@ -1,4 +1,6 @@
+import dataclasses
 import gc
+import hashlib
 import os
 import sys
 from collections.abc import Generator, Iterator
@@ -50,6 +52,29 @@ def pytest_configure(config: pytest.Config) -> None:
         "posix: the test needs what only POSIX has (a shell, symbolic links, mode bits, "
         "process groups, a FIFO, user ids); skipped on Windows",
     )
+
+
+# pytest puts the running test's id into an environment variable. Windows holds
+# no longer one than 32,767 characters, Linux starts no child process beside
+# one of 128 KiB, and a test may be parametrized over a longer text than that.
+LONGEST_ID = 100
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> Generator[None, object, object]:
+    """A longer id is cut to its start and a digest of the whole.
+
+    The digest keeps two ids with one start apart, and is the same in every run
+    and on every system. Cut where the tests are made, before pytest compares
+    them with a name given on the command line, so the short id selects its test.
+    """
+    made = yield
+    for at, call in enumerate(metafunc._calls):
+        if len(call.id) > LONGEST_ID:
+            digest = hashlib.sha256(call.id.encode()).hexdigest()[:12]
+            short = f"{call.id[: LONGEST_ID - len(digest) - 1]}~{digest}"
+            metafunc._calls[at] = dataclasses.replace(call, _idlist=[short])
+    return made
 
 
 @pytest.hookimpl(wrapper=True)

@@ -59,21 +59,16 @@ _PLACE = re.compile(
 )
 
 HOSTILE_KEYS = [
-    pytest.param(key, id=f"hostile{n}")
-    for n, key in enumerate(
-        [
-            "evil_example_com_4444",
-            "4444",
-            "Global_Mutex_ABC",
-            "get_file_report",
-            "a#1",
-            "a*b",
-            "a?b",
-            "a.b.c",
-            "ключ_значение",
-            "k" * 10_000,
-        ]
-    )
+    "evil_example_com_4444",
+    "4444",
+    "Global_Mutex_ABC",
+    "get_file_report",
+    "a#1",
+    "a*b",
+    "a?b",
+    "a.b.c",
+    "ключ_значение",
+    "k" * 10_000,
 ]
 
 
