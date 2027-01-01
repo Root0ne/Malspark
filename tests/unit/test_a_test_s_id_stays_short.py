@@ -57,6 +57,8 @@ def test_an_id_written_by_hand_is_cut_only_past_the_limit(
 def test_the_short_id_selects_its_test_on_the_command_line(
     request: pytest.FixtureRequest, text: str
 ) -> None:
+    # The argument is this test's own id, given as a list: no shell reads it.
+    # nosemgrep: python.django.security.injection.command.subprocess-injection.subprocess-injection
     found = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", request.node.nodeid],
         cwd=ROOT,
