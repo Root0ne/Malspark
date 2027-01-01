@@ -1443,7 +1443,9 @@ def passages_of(
             )
             passage.held = tuple(s for s in passage.held if s not in passage.hedges)
         if _writable(passage):
-            passage.against = _spoken_against(passage, open_told[passage.id], by_id, facts)
+            passage.against = _spoken_against(
+                passage, open_told[passage.id], by_id, facts, commands
+            )
     return every
 
 
@@ -1479,12 +1481,14 @@ def _spoken_against(
     open_told: Collection[str],
     by_id: Mapping[str, Passage],
     facts: Sequence[Passage],
+    commands: Sequence[CommandFact] = (),
 ) -> tuple[tuple[str, str], ...]:
     """The held sentences of ``passage`` a source was shown as speaking against, each with what
     was shown: a fact that lists the code it calls not read, holds the value it denies or shows
-    what the ledger holds of a name it denies something of, the rows of an entry it cites, the
-    ledger's count of failed calls, or what section 5 states of what it calls open
-    (``open_told``, :func:`held_closing_sentences`). An absence, a branch or any other sentence
+    what the ledger holds of a name it denies something of, the rows of an entry it cites, a
+    command of the program's own code it does not tell as that, the ledger's count of failed
+    calls, or what section 5 states of what it calls open (``open_told``,
+    :func:`held_closing_sentences`). An absence, a branch or any other sentence
     asked about with nothing shown against it is none. Whether the source does say otherwise
     was the model's to answer."""
     told: dict[str, dict[str, None]] = {}
@@ -1492,6 +1496,11 @@ def _spoken_against(
         *((s, [f.id for f in _listing_says_read(passage, s, by_id)]) for s in passage.held),
         *((s, [i for i in ids if not by_id[i].shows_none]) for s, ids in passage.ledger_named),
         *((s, (f.id,)) for f in facts if f.id.startswith("entry.") for s in f.speaks_to),
+        *(
+            (s, (f"command.{number}",))
+            for number, command in enumerate(commands, 1)
+            for s in _naming_a_command(passage.text, [command])
+        ),
         *(
             (s, [f.id for f in facts if f.value and _contradicted_absences(passage.text, s, [f])])
             for s in passage.on_fact
@@ -7390,6 +7399,8 @@ _WHO_CALLS = re.compile(
     r"\b(?:no|any)\s+(?:(?:listed|known|recorded|other)\s+)?callers?\b|\b(?:who|what)\s+calls\b",
     re.IGNORECASE,
 )
+# Where one thing said ends and the next begins ("no caller is listed, and its code was not read").
+_NEXT_THING = re.compile(r"[,;]|\s(?:and|but|because|since|so|as|while)\s", re.IGNORECASE)
 _TOLD_BY_IT = re.compile(
     r"\bcallers?\s+(?:of|to)\b|\b(?:that|which)\s+calls?\b"
     r"|\b(?:that|which)\s+(?:the\s+\w+\s+(?:at\s+)?)?(?:0x|fun_)",
@@ -7400,12 +7411,13 @@ _TOLD_BY_IT = re.compile(
 def _of_another_thing(sentence: str) -> bool:
     """Whether what ``sentence`` says was not read or listed is who calls a routine, or a thing
     told by one, and not that routine's own code: an entry listing the code says nothing
-    otherwise of it."""
+    otherwise of it. One that denies a reading of code beside who calls it is about the code."""
+    if _WHO_CALLS.search(sentence):
+        beside = (p for p in _NEXT_THING.split(sentence) if not _WHO_CALLS.search(p))
+        return not any(denies_reading(part) for part in beside)
     clause = reading_denied_in(sentence) or sentence
     told = _TOLD_BY_IT.search(clause)
-    return bool(
-        _WHO_CALLS.search(sentence) or (told and not _addresses_named(clause[: told.start()]))
-    )
+    return bool(told and not _addresses_named(clause[: told.start()]))
 
 
 def _decisive_unread(passage: Passage, sentence: str) -> tuple[str, ...]:
@@ -9370,10 +9382,12 @@ def apply_rows(
 
     Any other sentence asked about, or that the answer rewrites, whose answer the checks refuse
     stands as written and is recorded with its passage (``HELD_KEPT_CODE``), which the section
-    printing it counts at its end. Where the question got no answer (``asked`` false) nothing
-    changes. Where this function already changes a sentence, that end stands with its own record. A
-    row that passes answers its sentence, whatever another row for it says. A sentence of a passage
-    printed in its writer's own words is left out only on a row naming a source it is read against
+    printing it counts at its end where a source was shown against it (``Passage.against``). One a
+    ``record.N`` fact is about stands with that fact (:func:`_after_the_sentence`). Where the
+    question got no answer (``asked`` false) nothing else changes. Where this function already
+    changes a sentence, that end stands with its own record. A row that passes answers its
+    sentence, whatever another row for it says. A sentence of a passage printed in its writer's
+    own words is left out only on a row naming a source it is read against
     (:func:`_names_a_source`); a drop naming none is recorded as asked about and left standing, as
     the text its place stores holds it (T-613). A sentence whose rewrite the run's record says
     otherwise of (:data:`_STANDS_CODES`) stands as written in every passage, with no such record.
@@ -9516,8 +9530,8 @@ def apply_rows(
                     passage is not None and standing is not None and standing[2] in passage.held
                 )
                 if found and asked_about and passage is not None and standing is not None:
-                    # Its ground refused: it stands, and its section says so. A keep of a
-                    # sentence nothing was asked of says nothing about it.
+                    # Its ground refused: it stands, recorded. A keep of a sentence nothing was
+                    # asked of says nothing about it.
                     unaccepted.setdefault(
                         (passage.id, standing[0]),
                         (standing, _unaccepted(passage, standing[2], row, found, index)),
@@ -9725,9 +9739,13 @@ def apply_rows(
         )
     if asked:
         written.extend(
-            _qualify_unread_left(passages, by_id, spans, _sentences, counts, whole=not rows)
+            _qualify_unread_left(
+                passages, by_id, spans, _sentences, counts, whole=not rows, passed=passed
+            )
         )
-    written.extend(_after_the_sentence(passages, by_id, spans, _sentences, counts, passed))
+    written.extend(
+        _after_the_sentence(passages, by_id, spans, _sentences, counts, passed, asked=asked)
+    )
     # What the ledger says otherwise of, which the question put to the model by name and no row
     # answers, is left out; nothing is where the call failed.
     for passage in passages if asked else ():
@@ -10156,6 +10174,7 @@ def _qualify_unread_left(
     counts: dict[str, int],
     *,
     whole: bool = True,
+    passed: Collection[tuple[str, int]] = (),
 ) -> list[Violation]:
     """Qualify each held sentence the ledger contradicts that the answer left standing.
 
@@ -10168,7 +10187,8 @@ def _qualify_unread_left(
     words are never changed, only appended to; what stood is recorded. A sentence
     naming a redone call is never qualified, and one of a field answered whole only with
     ``whole``, where no row could be read: else each such sentence no answer passing the
-    checks answers is left out, as its question says (:func:`apply_rows`, T-600).
+    checks answers is left out, as its question says (:func:`apply_rows`, T-600). What the
+    detonations recorded of the same sentence follows it there too (:func:`_counted_behind`).
     """
     out: list[Violation] = []
     for passage in passages:
@@ -10190,7 +10210,8 @@ def _qualify_unread_left(
             facts = [f for f in facts if not _carries_clause(span[2], f.qualifier)]
             if not facts:
                 continue
-            rewrite = _qualified(span[2], facts)
+            counted = _counted_behind(passage, sentence, span[0], by_id, passed)
+            rewrite = _qualified(span[2], [*facts, *counted])
             taken.append((span[0], span[1], rewrite))
             counts["qualified"] += 1
             out.append(
@@ -10210,6 +10231,20 @@ def _qualify_unread_left(
     return out
 
 
+def _counted_behind(
+    passage: Passage,
+    sentence: str,
+    start: int,
+    by_id: Mapping[str, Passage],
+    passed: Collection[tuple[str, int]],
+) -> list[Passage]:
+    """The ``record.N`` facts that follow a standing ``sentence`` of ``passage``: each one it is
+    asked about with where no answer passed for it, of a kept one a number of runs alone."""
+    kept = (passage.id, start) in passed
+    ids = dict(passage.recorded).get(sentence, ())
+    return [by_id[i] for i in ids if not kept or by_id[i].label == RUNS_COUNTED]
+
+
 def _after_the_sentence(
     passages: Sequence[Passage],
     by_id: dict[str, Passage],
@@ -10217,22 +10252,24 @@ def _after_the_sentence(
     sentences_of: Callable[[Passage], _Sentences],
     counts: dict[str, int],
     passed: Collection[tuple[str, int]],
+    *,
+    asked: bool = True,
 ) -> list[Violation]:
     """Put the counted fact behind each sentence a ``record.N`` fact is about and no answer
-    passed for, and behind a kept number of runs (:data:`RUNS_COUNTED`). The sentence stays as
-    written; one the ledger denies has its own end (:func:`_ledger_denies`).
+    passed for, and behind a kept number of runs (:func:`_counted_behind`). The sentence stays as
+    written; one the ledger denies has its own end (:func:`_ledger_denies`), but where the
+    question got no answer (``asked`` false), which takes none out.
     """
     out: list[Violation] = []
     for passage in passages:
         for sentence, ids in passage.recorded:
             span = sentences_of(passage).span(sentence)
             taken = spans.setdefault(passage.id, [])
-            kept = span is not None and (passage.id, span[0]) in passed
-            facts = [by_id[i] for i in ids if not kept or by_id[i].label == RUNS_COUNTED]
+            facts = _counted_behind(passage, sentence, span[0], by_id, passed) if span else []
             if (
                 span is None
                 or not facts
-                or _ledger_denies(passage, sentence)
+                or (asked and _ledger_denies(passage, sentence))
                 or any(span[0] < end and start < span[1] for start, end, _ in taken)
             ):
                 continue

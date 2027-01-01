@@ -347,6 +347,9 @@ class TestThePassagesAreReadBesideIt:
         }
         assert found["persistence_detail"].held == (body,)
         assert found["execution_flow.1"].held == (step,)
+        # Where a check refuses the answer, the section counts such a sentence.
+        assert found["persistence_detail"].against == ((body, facts[0].id),)
+        assert found["execution_flow.1"].against == ((step, facts[1].id),)
 
     def test_the_folder_alone_and_a_creation_a_run_shows_are_not(self) -> None:
         found = self._passages(f"The task {HERE} is created.", f"It copies itself to {STORE}.")

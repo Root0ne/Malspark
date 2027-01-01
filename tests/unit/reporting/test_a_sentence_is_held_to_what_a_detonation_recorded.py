@@ -35,6 +35,7 @@ from malspark.reporting.recorded_kinds import RecordReader
 from malspark.reporting.section_agreement import ask_section_agreement, passages_of, prompt_text
 from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_ratio
+from tests.unit.reporting import test_every_refusal_offers_only_the_ends_that_pass as ends
 
 TOOL = "C:\\Windows\\tool.exe"
 LATER = {"detonation": "d2", "launched_with": "-x"}
@@ -466,6 +467,48 @@ class TestTheAgreementQuestion:
     def test_a_rewrite_on_the_fact_is_put_in(self) -> None:
         right = "The sandbox recorded 5 dropped files in detonation 2 [ev_0012][ev_0015]."
         assert _first(_answer(DENIED, "rewrite", rewrite=right)) == right
+
+
+BOTH_WRONG = (
+    "The second run shows 44 runs of `tool stop` [ev_0031], and the routine at 0x5a10 was not "
+    "read [ev_0107]."
+)
+LISTED = "lists the code of the routine at offset 0x5a10"
+
+
+@pytest.mark.parametrize("answers", ["keep", "drop without a reason", "none", "no call"])
+@pytest.mark.parametrize("place", ["introduction", "evasion_antiforensics", "conclusion"])
+def test_a_wrong_number_beside_code_called_not_read_is_never_bare(place: str, answers: str) -> None:
+    """One sentence the listing and the count both speak against: both facts stand behind it in
+    one sentence, or it is left out; where no call was answered the count alone does."""
+    held = [*ends._ledger(), *_run(21, ["tool look"], 2), *_run(31, [*STOPS, *SHARES], 5, True)]
+    subject = ends._Subject(
+        "", place, BOTH_WRONG, ((place, f"It opens a pipe [ev_0107]. {BOTH_WRONG}"),)
+    )
+    report = ends._report_of(subject)
+    row = {"passage": place, "sentence": BOTH_WRONG, "decision": "keep", "reason": "It is right."}
+    rows = {"keep": [row], "drop without a reason": [{**row, "decision": "drop", "reason": ""}]}
+
+    class _Down(_Reporter):
+        async def ask(self, turns: list[BaseMessage], *, call: str, what: str) -> AIMessage:
+            raise RuntimeError("no answer")
+
+    said = json.dumps({"sentences": rows.get(answers, [])})
+    reporter = (_Down if answers == "no call" else _Reporter)(*[said] * 4)
+    asyncio.run(
+        ask_section_agreement(
+            reporter,
+            report,
+            citable_ids=[e.id for e in held],
+            evidence_texts=EntryTexts.from_ledger(held),
+        )
+    )
+    (text,) = [p.text for p in passages_of(report, entries=held) if p.id == place]
+    if BOTH_WRONG not in text:
+        assert (place, answers) == ("conclusion", "keep")
+        return
+    assert text.count("The record says: ") == 1 and FACT in text
+    assert (LISTED in text) is (answers != "no call")
 
 
 def test_reading_a_long_sentence_stays_linear() -> None:

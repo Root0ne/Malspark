@@ -255,6 +255,15 @@ def test_only_a_drop_or_the_ledger_takes_a_sentence_out(name: str, had_a_turn: b
         ("", "The routine at 0x5a10 and its caller were not read [ev_0107].", True),
         ("", "The routine at 0x5a10 has no listed code [ev_0107].", True),
         ("The routine at 0x5a10 opens the pipe [ev_0107].", "Its code was not read.", True),
+        ("", "Who calls 0x5a10 is not listed [ev_0107].", False),
+        # Of the code, beside who calls it.
+        ("", "No caller is listed for 0x5a10 and its code was not read [ev_0107].", True),
+        ("", "Who calls the gate is open because 0x5a10 was not decompiled [ev_0107].", True),
+        (
+            "",
+            "The routine at 0x5a10 was read only in part and who calls it is not shown [ev_0107].",
+            True,
+        ),
     ],
 )
 def test_a_listing_denies_only_a_sentence_about_the_routine_s_own_code(
