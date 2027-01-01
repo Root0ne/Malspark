@@ -430,6 +430,24 @@ class ProgramMap:
             found.setdefault(one.function, []).append(one)
         return {at: tuple(sorted(held, key=lambda o: o.call)) for at, held in found.items()}
 
+    @cached_property
+    def _starts(self) -> list[int]:
+        """Every function start the index states, by address."""
+        return sorted({*self.functions, *self.names, *self.callers, *self.calls})
+
+    def lies_in(self, address: int, callers: Iterable[int]) -> int | None:
+        """The start of the function one of ``callers`` enters at ``address``, behind its start.
+
+        Read from the file's own function table alone, and only where the index states that one
+        of them calls that function: a call to a place inside one is stated as a call of it.
+        ``None`` for a start, past the last one, and where no table states the functions.
+        """
+        at = bisect_right(self._starts, address) if self.named_by else 0
+        if not 0 < at < len(self._starts) or self._starts[at - 1] == address:
+            return None
+        start = self._starts[at - 1]
+        return start if any(start in self.calls.get(c, ()) for c in callers) else None
+
     def _spelled[T](self, held: Mapping[int, T], address: int) -> T | None:
         """What ``held`` has at a virtual address, or at an offset from the image base."""
         found = held.get(address)

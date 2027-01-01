@@ -375,6 +375,11 @@ _PARTS = {
     "elsewhere": (
         "Calls handed texts this answer does not show, as where the listing goes on on another page"
     ),
+    "inside": (
+        "Calls that enter a function behind its start, so the result and the arguments this "
+        "listing shows for them are the decompiler's making, and the code right before the call "
+        "sets what it works on"
+    ),
     "number": "Numbers of this listing whose bytes read as text, the lowest byte first",
     "text": "Texts",
     "table": "Tables of texts",
@@ -384,6 +389,7 @@ _PARTS = {
 _SEVERAL = {
     "list": ("the call at", "the calls at"),
     "elsewhere": ("the call at", "the calls at"),
+    "inside": ("the place called at", "the places called at"),
     "number": ("the number", "the numbers"),
     "text": ("the text at", "the texts at"),
     "table": ("the table of texts at", "the tables of texts at"),
@@ -557,6 +563,36 @@ def _list_facts(
         whole = f"(whole in the row of {hex(function)} in [{held.entry}])"
         facts.append(_Fact("elsewhere", call, lambda w=whole: w))  # type: ignore[misc]
     return facts
+
+
+def _inside_facts(
+    listing: str, addresses: Sequence[int], asked: Iterable[int], held: ProgramMap, offsets: bool
+) -> list[_Fact]:
+    """The places a decompiled listing calls as functions that lie inside one the file states.
+
+    A decompiler makes a function of its own of every place a call goes to, with a result and
+    arguments; the file's function table says which of them start none (``ProgramMap.lies_in``).
+    """
+    if not held.named_by:
+        return []
+    base = held.image_base if offsets else 0
+    called = {
+        base + int(match.group(1), 16)
+        for match in generic_function_name().finditer(listing)
+        if listing[match.end() : match.end() + 4].lstrip().startswith("(")
+    }
+    named = {*addresses, *asked}
+
+    def said(start: int) -> str:
+        name = held.name_at(start)
+        where = f"{_function_words(name, False)}, which" if name else "the function that"
+        return f"lies in {where} starts at {hex(start)}"
+
+    return [
+        _Fact("inside", address, lambda s=start: said(s))  # type: ignore[misc]
+        for address in addresses
+        if address in called and (start := held.lies_in(address, named)) is not None
+    ]
 
 
 def _number_facts(listing: str) -> list[_Fact]:
@@ -1923,6 +1959,7 @@ class ListingNotes:
         if getattr(entry, "ok", True) and is_a_listing(entry, plain):
             addresses, offsets = _addresses(entry, plain, held, offered)
             found = _list_facts(plain, addresses, asked, held)
+            found += _inside_facts(plain, addresses, asked, held, offsets)
             found += _number_facts(plain)
             found += _facts(plain, addresses, held, asked)
         questions = _asked_facts(
