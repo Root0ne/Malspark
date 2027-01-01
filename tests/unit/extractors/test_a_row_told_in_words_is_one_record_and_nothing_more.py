@@ -598,32 +598,32 @@ class TestACallOfTheIndex:
         )
 
     def test_is_found_as_the_analysts_are_told_it(self) -> None:
-        whole = ", ".join(f'"{text}"' for text in self.TEXTS)
         for row in (
-            f'0x401080 calls 0x402000 with "netsh" and the list {whole}',
-            '0x401080 calls 0x402000 with "netsh" ... "group=Found Things", "enable=Yes"',
-            '0x401080 ... "netsh" \u2026 "enable=Yes"',
+            '0x401080 `netsh firewall set "group=Found Things" enable=Yes`',
+            '0x401080 netsh firewall set "group=Found Things" enable=Yes',
+            '0x401080 `netsh ... "group=Found Things" enable=Yes`',
+            "0x401080 ... netsh \u2026 enable=Yes",
+            '0x402000: 0x401080 `netsh firewall set "group=Found Things" enable=Yes`',
         ):
             assert _checked(self._index(), row) == RowCheck(), row
 
     @pytest.mark.parametrize(
         "row",
         [
-            '0x4010c0 calls 0x402000 with "netsh" ... "enable=Yes"',
-            '0x401080 calls 0x402000 with "net" ... "enable=Yes"',
-            '0x401080 calls 0x402000 with "netsh" ... "start", "helper"',
-            '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" ... "firewall"',
-            '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" on every host',
-            # What the call is given is the row; its places alone say nothing of it.
-            "0x401080 calls 0x402000",
-            "0x401080 calls 0x402000 ...",
-            '0x401080 calls 0x402000 with "..."',
-            '0x401080 calls 0x402000 with ""',
-            "0x401080 ... and the list",
+            "0x4010c0 `netsh ... enable=Yes`",
+            "0x401080 `net ... enable=Yes`",
+            "0x401080 `netsh ... start helper`",
+            "0x401080 `netsh ... enable=Yes ... firewall`",
+            "0x401080 `netsh ... enable=Yes` on every host",
+            "To 0x403000: 0x401080 `netsh ... enable=Yes`",
         ],
     )
     def test_with_a_part_of_another_is_not(self, row: str) -> None:
         assert _checked(self._index(), row).note == ROW_NOT_FOUND
+
+    def test_without_what_the_call_is_given_says_nothing_of_it(self) -> None:
+        for row in ("0x401080", "To 0x402000: 0x401080", "0x401080 ...", "0x401080 `...`"):
+            assert _checked(self._index(), row).note, row
 
     def test_its_texts_alone_name_no_call(self) -> None:
         for row in ('"netsh" ... "enable=Yes"', "group=Found Things"):
@@ -637,7 +637,7 @@ class TestACallOfTheIndex:
             agent="reverser",
         )
         ledger = [self._index(), code]
-        row = '0x401080 calls 0x402000 with "netsh" ... "enable=Yes"'
+        row = "0x401080 `netsh ... enable=Yes`"
 
         found = ActRows(ledger).elsewhere("ev_0002", row, ["ev_0001"], ReadCode(ledger))
         assert found == "ev_0001"

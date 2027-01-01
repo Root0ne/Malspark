@@ -188,7 +188,7 @@ def test_an_address_is_said_once_until_an_answer_is_cleared() -> None:
     assert notes.note(_listing(), "f(&DAT_0053d593);") == ""
     more = notes.note(_listing(), "f(&DAT_0053d593, &DAT_0053d700);")
     assert _LONG not in more and '"net"' in more
-    assert more.endswith(" 1 more stands beside an earlier answer above.")
+    assert more.endswith(" Said beside an earlier answer above: the text at 0x53d593.")
     cleared[0] = 1
     assert notes.note(_listing(), "f(&DAT_0053d593);") == first
 
@@ -253,8 +253,11 @@ def test_what_does_not_fit_is_counted_with_where_to_read_it() -> None:
     said = notes.note(_listing(), listing)
     shown = said.count(" of the file")
     assert 3_000 < len(said) <= MAX_NOTE_CHARS
-    assert f"{500 - shown} texts, " in said and said.endswith(f"; {_SERVED}.")
-    # What was only counted is said beside the next listing that names it.
+    left = said.split("Not shown here, and so not absent: the texts at ")[1]
+    assert left.startswith("0x") and said.endswith(f"; {_SERVED}.")
+    named, more = left.split(" and ", 1)
+    assert named.count("0x") + int(more.split(" more")[0]) == 500 - shown
+    # What was only named is said beside the next listing that names it.
     assert f"text {shown:06d} of the file" in notes.note(_listing(), listing)
     assert len(_notes(index).note(_listing(), listing, 1_000)) <= 1_000
 
@@ -1181,7 +1184,7 @@ def test_what_a_search_or_an_address_was_told_is_not_said_again_beside_a_listing
     assert '0x53d000 "Set-Example -Off $true"' in first.note(search, "[]")
     said = first.note(_listing(), listing)
     assert "Set-Example" not in said and '0x53d100 "HKCU' in said
-    assert said.endswith(" 1 more stands beside an earlier answer above.")
+    assert said.endswith(" Said beside an earlier answer above: the text at 0x53d000.")
     # Beside the same answer it is not counted as above, and a cut text is no whole one.
     both = _notes(_searchable()).note(_listing(address="0x53d001"), listing)
     assert both.count("Set-Example -Off") == 1 and "above" not in both
@@ -1199,7 +1202,8 @@ def test_library_functions_are_named_a_few_the_rarest_part_first_and_counted() -
     notes = _notes(_index(function_names=names))
     said = notes.note(_listing(), listing)
     assert "Functions: 0x420000 os/exec.(*Cmd).Run; 0x410000 runtime.helper0; " in said
-    assert said.count("runtime.helper") == 7 and f"Not shown here: 23 functions; {_SERVED}" in said
+    assert said.count("runtime.helper") == 7 and said.endswith(f", 0x4101d0; {_SERVED}.")
+    assert "Not shown here, and so not absent: the functions 0x410070, 0x410080, " in said
     assert "runtime.helper7" in notes.note(_listing(), listing)
     # Where the index does not say which code is the program's own, every name counts alike.
     plain = _index(function_names=names, own_functions={})
