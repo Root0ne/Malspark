@@ -340,7 +340,9 @@ Each row holds, with the entry id that states each cell:
   another number is one set at another place, be it equal or not. Where a value comes
   from stands where its number comes first. A call is named as what made a value only
   where the code of the function it calls leaves one of its own there: one that saves
-  the registers and puts them back, or only clears memory, made nothing. A text of a section the program may write is given as the file holds it
+  the registers and puts them back, only clears memory, or hands on what it was given or
+  loaded, made nothing. Nothing is said of a slot of a function with an exception handler,
+  which may write it before the code goes on. A text of a section the program may write is given as the file holds it
   (`text`, with `section_writable`), and `ends_at_null` marks a list a stored null
   ends where an entry that is no text may be null too: the list then ends there.
   In `before` and `made_from`, `null` stands in its place for one or more

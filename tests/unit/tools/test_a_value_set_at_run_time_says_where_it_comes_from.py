@@ -9,6 +9,7 @@ that only clears memory. What the code does not settle on every path stays not r
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -17,7 +18,9 @@ from malspark.analysis.handed_calls import VALUE_RE, CallWords
 from malspark.analysis.program_map import ProgramMap, answer_map
 from malspark.reporting.own_commands import _GAP, commands_held
 from malspark.schemas.evidence import LedgerEntry
-from malspark.tools import artefact_index
+from malspark.tools import argument_lists, artefact_index
+from malspark.tools.argument_lists import ArgumentLists
+from malspark.tools.call_sites import decode
 from tests.linear_cost import assert_scales
 
 from .test_a_function_hands_a_list_of_texts_to_a_call import (
@@ -85,7 +88,7 @@ LIST = [*_text(4, SECOND), *_hand(2, slot=0x30)[:-1], _to("own")]
 def _laid_out(body: list[Emit], data: bytes, is64: bool = True, behind: Any = ()) -> Any:
     """The image, the function that builds the list first: a table as long as the text that
     stands for it has room for three functions, and only that one has to count its texts."""
-    _AT.update(dict.fromkeys(CALLEES, CODE))
+    _AT.update(dict.fromkeys([*CALLEES, *map(str, range(len(behind)))], CODE))
     bodies = {"main": body, **CALLEES, **{str(n): more for n, more in enumerate(behind)}}
     at = CODE
     for name, one in bodies.items():
@@ -159,6 +162,47 @@ class TestMadeByACall:
         assert _first([*made, *PUT]) == _by("own", made_from=[_by("own"), "program"])
 
 
+class TestAFunctionThatOnlyCarriesAValue:
+    """It is not the maker of what it saved and gave back, whatever it saved it in."""
+
+    SWAP = (_raw(b"\x48\x91"),)  # xchg rax, rcx
+    CLEAR = (_raw(b"\x31\xc0\x31\xdb"),)
+    PART = (_raw(b"\x85\xc9\x74\x01\x90"),)  # test ecx, ecx; je +1; nop
+
+    def _by_way_of(self, *callee: Emit) -> Any:
+        ((first, _second),) = _items([DEEP, _to("own"), _to("0"), *PUT, *LIST], behind=[callee])
+        return first
+
+    def test_around_a_call(self) -> None:
+        assert self._by_way_of(_to("keeps")) is None
+        assert self._by_way_of(*self.SWAP, _to("keeps"), *self.SWAP) is None
+
+    def test_in_a_vector_register(self) -> None:
+        away = _raw(b"\x66\x48\x0f\x6e\xc0\x66\x48\x0f\x6e\xcb")  # movq xmm0, rax; xmm1, rbx
+        back = _raw(b"\x66\x48\x0f\x7e\xc0\x66\x48\x0f\x7e\xcb")
+        assert self._by_way_of(away, *self.CLEAR, *self.PART, back) is None
+
+    def test_in_memory(self) -> None:
+        away = _raw(b"\x49\x89\x46\x10\x49\x89\x5e\x18")  # mov [r14+0x10], rax; [r14+0x18], rbx
+        back = _raw(b"\x49\x8b\x46\x10\x49\x8b\x5e\x18")
+        assert self._by_way_of(away, *self.CLEAR, back) is None
+
+    def test_on_one_of_two_paths(self) -> None:
+        out = [_to("0")]
+        # The call comes back: its result is used right behind it elsewhere.
+        body = [DEEP, _to("0"), _store(RAX, 0x20), _to("own"), _store(RAX, 0x28)]
+        body += [_jump(0x74, out), *out, *PUT, *LIST]
+        ((first, _second),) = _items(body, behind=[[*self.SWAP, _to("keeps"), *self.SWAP]])
+        assert first is None
+
+    def test_what_a_call_in_it_made_it_gives_back(self) -> None:
+        assert self._by_way_of(_to("own")) == _by("0")
+
+    def test_one_that_calls_itself(self) -> None:
+        again = [_to("0")]
+        assert self._by_way_of(*self.CLEAR, _jump(0x74, again), *again) == _by("0")
+
+
 class TestTheSameValue:
     def _both(self, *body: Emit) -> list[Any]:
         return [items[0] for items in _items([DEEP, *body])]
@@ -215,6 +259,11 @@ class TestReadFromMemory:
         assert items[0] == {"read_from": _by("own")}
         (items,) = _items([DEEP, _to("own"), *head, *turn, back])
         assert items[0] is None
+
+    def test_not_where_an_address_of_the_image_was_added(self) -> None:
+        for number, said in (0x10, {"read_from": _by("own")}), (0x403000, None):
+            add = _raw(b"\x48\x81\xc0" + number.to_bytes(4, "little"))  # add rax, number
+            assert _first([_to("own"), add, *self.READ]) == said
 
     def test_not_through_an_index_or_at_an_address(self) -> None:
         index = _raw(b"\x48\x8b\x0c\x08\x48\x8b\x5c\x08\x08")  # [rax+rcx], [rax+rcx+8]
@@ -280,9 +329,55 @@ class TestASlot:
     def test_a_path_that_does_not_pass_the_store(self) -> None:
         assert _first([_to("own"), _jump(0x74, KEEP), *KEEP, *TAKE]) is None
 
+    @pytest.mark.parametrize(
+        "over",
+        [
+            b"\xc4\xa1\x78\x11\x04\x24",  # vmovups [rsp+r12], xmm0
+            b"\x48\x89\x54\xcc\xf8",  # mov [rsp+rcx*8-8], rdx
+        ],
+    )
+    def test_a_store_through_an_index_that_may_reach_it(self, over: bytes) -> None:
+        assert _first([_to("own"), *KEEP, *self.OTHER, *TAKE]) == _by("own")
+        assert _first([_to("own"), *KEEP, _raw(over), *self.OTHER, *TAKE]) is None
+
     def test_an_address_handed_on(self) -> None:
         handed = [_slot(RAX, 0x10), _to("own")]
         assert _first([_to("own"), *KEEP, *handed, *TAKE]) is None
+
+
+class TestAPathOfOtherCode:
+    """Another function's code writes a slot and branches back to where an edge of ours leads."""
+
+    def _first(self, *before: Emit) -> Any:
+        body = [DEEP, *before]
+        cold = lambda at: b"\x0f\x85" + (_AT["0"] - at - 6).to_bytes(4, "little", signed=True)  # noqa: E731
+        inside = _size(body) + 6
+
+        def back(at: int) -> bytes:
+            return b"\xe9" + (_AT["main"] + inside - at - 5).to_bytes(4, "little", signed=True)
+
+        leads = [_store(RDX, 0x10), back]
+        ((first, _second),) = _items([*body, cold, *TAKE, *LIST], behind=[leads])
+        return first
+
+    def test_a_result_in_the_slot(self) -> None:
+        assert self._first(_to("own"), *KEEP) is None
+
+    def test_a_text_in_the_slot(self) -> None:
+        text = [_lea(RAX, DATA + PROGRAM[0]), _count(RBX, PROGRAM[1])]
+        assert self._first(*text, *KEEP) is None
+
+
+class TestAHandler:
+    def test_may_write_a_slot_before_the_code_goes_on(self) -> None:
+        body = [DEEP, _to("own"), *KEEP, _count(RAX, 1), _to("own"), *TAKE, *LIST]
+        image = _laid_out(body, COUNTED)
+        for starts, said in ([], _by("own")), ([CODE], None):
+            rows = artefact_index.index_image(replace(image, handled_starts=starts))["rows"]
+            ((first, _second),) = (
+                _named(x["items"]) for r in rows for x in r.get("text_lists", [])
+            )
+            assert first == said
 
 
 class TestCodeThatDoesNotCountItsTexts:
@@ -348,6 +443,69 @@ class TestOnX86:
             *(_raw(b"\x8d\x45\xf4\x50"), _to("own"), _raw(b"\x83\xc4\x04")),
         ]
         assert _items(body, ENDED, is64=False) == [[_by("own"), "second part"]]
+
+    FRAMED = b"\x55\x8b\xec\x83\xec\x10"  # push ebp; mov ebp, esp; sub esp, 0x10
+
+    def _behind_a_call(self, *callee: Emit, before: bytes = b"") -> tuple[Any, Any]:
+        """A result kept over a call in ebx, and in a slot."""
+        second = (self.BASE + DATA + E_SECOND).to_bytes(4, "little")
+        out = []
+        for keep, take in ((b"\x8b\xd8", b"\x8b\xc3"), (b"\x89\x45\xf0", b"\x8b\x45\xf0")):
+            body = [_raw(self.FRAMED + before), _to("own"), _raw(keep), _to("0"), _raw(take)]
+            body += [_raw(b"\x89\x45\xf4\xc7\x45\xf8" + second)]  # the list, from [ebp-0xc] on
+            body += [_raw(b"\xc7\x45\xfc\x00\x00\x00\x00\x8d\x45\xf4\x50"), _to("own")]
+            body += [_raw(b"\x83\xc4\x04")]
+            ((first, _second),) = _items(body, ENDED, is64=False, behind=[callee])
+            out.append(first)
+        return out[0], out[1]
+
+    def test_a_helper_that_writes_a_register_did_not_keep_it(self) -> None:
+        assert self._behind_a_call(_raw(b"\x31\xc9")) == (_by("own"), _by("own"))
+        written = _raw(b"\xbb\x07\x00\x00\x00")  # mov ebx, 7
+        assert self._behind_a_call(written) == (None, _by("own"))
+
+    def test_a_function_that_enters_a_handler_says_nothing_of_slots(self) -> None:
+        chain = b"\x64\x89\x25\x00\x00\x00\x00"  # mov fs:[0], esp
+        assert self._behind_a_call(_raw(b"\x31\xc9"), before=chain) == (_by("own"), None)
+        zero = b"\x31\xc0\x64\x89\x20"  # xor eax, eax; mov fs:[eax], esp
+        assert self._behind_a_call(_raw(b"\x31\xc9"), before=zero) == (_by("own"), None)
+        # mov eax, fs:[ecx]; mov fs:[0x14], eax: nothing is entered
+        local = b"\x64\x8b\x01\x64\xa3\x14\x00\x00\x00"
+        assert self._behind_a_call(_raw(b"\x31\xc9"), before=local) == (_by("own"), _by("own"))
+
+
+@pytest.mark.parametrize(
+    ("code", "is64", "written"),
+    [
+        ("b405", True, {0}),  # mov ah, 5
+        ("40b405", True, {4}),  # mov spl, 5
+        ("88cf", False, {3}),  # mov bh, cl
+        ("80cf04", False, {3}),  # or bh, 4
+        ("c0e704", True, {3}),  # shl bh, 4
+        ("8af9", True, {3}),  # mov bh, cl
+        ("0f94c4", True, {0}),  # sete ah
+        ("86e5", True, {0, 1}),  # xchg ch, ah
+        ("0f01f9", True, {0, 1, 2, 7}),  # rdtscp
+        ("660f3a63d30c", True, {1, 2, 3}),  # pcmpistri xmm2, xmm3, 12
+        ("c4e260f3c8", True, {0, 1, 3}),  # blsr ebx, eax
+    ],
+)
+def test_the_registers_an_instruction_writes(code: str, is64: bool, written: set[int]) -> None:
+    ins = decode(bytes.fromhex(code), 0, is64)
+    assert ins is not None and 2 * ins.length == len(code) and ins.writes == written
+
+
+def test_helpers_are_read_within_one_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = []
+    monkeypatch.setattr(
+        argument_lists, "decode", lambda *given: (read.append(given[1]), decode(*given))[1]
+    )
+    image = _laid_out([DEEP], COUNTED)
+    sled = b"\xfc" * 20_000  # cld
+    lists = ArgumentLists(image, lambda _at: False, lambda _at: (0, sled), lambda _at, _ins: None)
+    for target in range(10_000):
+        assert not lists.left_alone(target)
+    assert len(read) <= 1 << 16
 
 
 def test_an_address_in_the_frame_leads_to_no_argument_of_the_function() -> None:

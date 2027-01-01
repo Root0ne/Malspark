@@ -159,6 +159,15 @@ _TWO_BYTE_IMM8 = {0x70, 0x71, 0x72, 0x73, 0xA4, 0xAC, 0xBA, 0xC2, 0xC4, 0xC5, 0x
 _TWO_BYTE_NO_GPR_WRITE = {0x11, 0x13, 0x17, 0x29, 0x2B, 0x2E, 0x2F, 0xA3, 0xE7, 0xD6}
 
 
+# One-byte opcodes whose operands are single bytes, beside the arithmetic ones below 40.
+_ONE_BYTE_OF_BYTES = {0x80, 0x82, 0x84, 0x86, 0x88, 0x8A, 0xC0, 0xC6, 0xD0, 0xD2, 0xF6, 0xFE}
+
+
+def _of_byte(field: int, rex: int) -> int:
+    """The register whose byte a three-bit field names: 4 to 7 are ah to bh without a REX."""
+    return field if rex else field & 3
+
+
 def decode(code: Code, at: int, is64: bool) -> Instruction | None:
     """The instruction at ``at``, or ``None`` when it is not one this reading decodes."""
     start = at
@@ -222,7 +231,8 @@ def decode(code: Code, at: int, is64: bool) -> Instruction | None:
         width = 8 if rex_w else immz
         return Instruction(at + width - start, "other", frozenset({(op & 7) | (rex_b << 3)}))
     if 0xB0 <= op <= 0xB7:
-        return Instruction(at + 1 - start, "other", frozenset({(op & 7) | (rex_b << 3)}))
+        register = _of_byte(op & 7, rex) | (rex_b << 3)
+        return Instruction(at + 1 - start, "other", frozenset({register}))
     if 0x50 <= op <= 0x57:
         return Instruction(at - start, "push", frozenset({_SP}), moves_stack=True)
     if 0x58 <= op <= 0x5F:
@@ -270,6 +280,8 @@ def decode(code: Code, at: int, is64: bool) -> Instruction | None:
     mod, reg_field, rm_field = modrm >> 6, (modrm >> 3) & 7, modrm & 7
     reg = reg_field | (rex_r << 3)
     rm = rm_field | (rex_b << 3)
+    if op in _ONE_BYTE_OF_BYTES or (op < 0x40 and not op & 1):
+        reg, rm = _of_byte(reg_field, rex) | (rex_r << 3), _of_byte(rm_field, rex) | (rex_b << 3)
     end = at + modrm_length
     rip_relative = mod == 0 and rm_field == 5
     displacement = (
@@ -364,10 +376,12 @@ def _decode_two_byte(
             written = frozenset({0, 1, 2, 3})
         return Instruction(at - start, "other", written)
     imm = 1 if op in _TWO_BYTE_IMM8 else 0
+    three = None
     if op in (0x38, 0x3A):
         if at >= len(code):
             return None
         imm = 1 if op == 0x3A else 0
+        three = code[at]
         at += 1
     modrm_length = _modrm_length(code, at, is64, address16)
     if modrm_length is None:
@@ -376,13 +390,29 @@ def _decode_two_byte(
     mod = modrm >> 6
     reg = ((modrm >> 3) & 7) | (rex_r << 3)
     rm = (modrm & 7) | (rex_b << 3)
+    if three is None and (0x90 <= op <= 0x9F or op in (0xB0, 0xB6, 0xBE, 0xC0)):
+        rm = _of_byte(modrm & 7, rex) | (rex_b << 3)
+        if op in (0xB0, 0xC0):
+            reg = _of_byte((modrm >> 3) & 7, rex) | (rex_r << 3)
     end = at + modrm_length + imm
     if end > len(code):
         return None
     if op in _TWO_BYTE_NO_GPR_WRITE:
         return Instruction(end - start, "other")
     written = frozenset({reg}) | (frozenset({rm}) if mod == 3 else frozenset())
+    written |= _unnamed_writes(op, three, mod)
     return Instruction(end - start, "other", written, moves_stack=_SP in written)
+
+
+def _unnamed_writes(op: int, three: int | None, mod: int) -> frozenset[int]:
+    """The registers a two-byte instruction writes and no operand names."""
+    if op == 0x3A and three in (0x61, 0x63):
+        return frozenset({1})  # where a compare of texts ended
+    if op == 0x01 and mod == 3:
+        return frozenset({0, 1, 2})  # a clock and a processor's number, a state's bits
+    if op in (0xB0, 0xB1, 0xC7):
+        return frozenset({0, 2})  # what memory held where it is not as expected
+    return frozenset()
 
 
 def _decode_vex(code: Code, start: int, at: int, is64: bool, op: int) -> Instruction | None:
@@ -391,6 +421,8 @@ def _decode_vex(code: Code, start: int, at: int, is64: bool, op: int) -> Instruc
     if at + prefix_bytes >= len(code):
         return None
     first = code[at]
+    # The register only the prefix names, inverted.
+    named = (~code[at + prefix_bytes - 1] >> 3) & 15
     table = 1 if op == 0xC5 else first & 0x1F
     extend_r = 0 if first & 0x80 else 1
     extend_b = 0 if op == 0xC5 or first & 0x20 else 1
@@ -411,6 +443,10 @@ def _decode_vex(code: Code, start: int, at: int, is64: bool, op: int) -> Instruc
     reg = ((modrm >> 3) & 7) | (extend_r << 3)
     rm = (modrm & 7) | (extend_b << 3)
     written = frozenset({reg}) | (frozenset({rm}) if modrm >> 6 == 3 else frozenset())
+    if table == 2 and opcode in (0xF3, 0xF6):
+        written |= {named}
+    elif table == 3 and opcode in (0x61, 0x63):
+        written |= {1}
     return Instruction(end - start, "other", written)
 
 
@@ -836,7 +872,7 @@ def _store_base(code: Code, at: int) -> int | None:
 def _store_operand(code: Code, at: int) -> tuple[int, int, int | None] | None:
     """``(ModRM index, REX, width)`` of a store's memory operand, or ``None``.
 
-    A VEX store's REX is its B bit alone, read from the VEX prefix.
+    A VEX store's REX is its X and B bits, read from the VEX prefix.
     """
     i, prefixes = at, set()
     while i < len(code) and code[i] in _LEGACY_PREFIXES:
@@ -855,8 +891,9 @@ def _store_operand(code: Code, at: int) -> tuple[int, int, int | None] | None:
             return None
         table = 1 if first == 0xC5 else code[i + 1] & 0x1F
         wide = bool((code[i + 1] if first == 0xC5 else code[i + 2]) & 0x04)
-        # The three-byte form carries the base register's high bit, inverted.
-        rex = 0x41 if first == 0xC4 and not code[i + 1] & 0x20 else 0
+        # The three-byte form carries the high bits of the index and the base, inverted.
+        high = (~code[i + 1] >> 5) & 3 if first == 0xC4 else 0
+        rex = 0x40 | high if high else 0
         i += 2 if first == 0xC5 else 3
         op = code[i]
         if op not in _VEX_STORES.get(table, frozenset()):

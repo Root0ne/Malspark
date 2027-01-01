@@ -62,7 +62,9 @@ What a value is holds on every path to the call:
   leads to no slot past the return address. An address below the stack pointer is of no
   slot yet: code compares it with the end of the stack. A store through a
   register that holds something unknown ends what is known of every slot of the
-  run.
+  run. In a function with a handler (``Image.has_handler``, on x86 one that stores in the
+  chain of them) nothing is said of a slot no store of the run placed: the handler may
+  have written it. Nor does a store run before what a branch of other code leads to.
 * A call's results are told from what was left in a register: a text counts as
   handed to the call that made a value only where the same block put it in its
   register and used it for nothing else; what it was handed besides stands as not
@@ -71,8 +73,10 @@ What a value is holds on every path to the call:
 * What a call left in a register is its result only where the code of the function
   it calls leaves a value of its own there on every way out
   (:meth:`ArgumentLists.callee_read`): one that saves the registers and puts them
-  back made nothing. One that is a straight run and calls nothing, as a helper that
-  clears memory, leaves the registers it does not write as they were.
+  back made nothing. What it computed is its own, and what a call in it left where that
+  function's code shows the same; what it loaded, exchanged or moved out of a vector
+  register may be what it saved. One that is a straight run and calls nothing, as a
+  helper that clears memory, leaves the registers it does not write as they were.
 * Where paths meet, a register holds what every path brings, if it is one value, or
   one of at most :data:`CHOICES` known ones. Every path is known only where the
   branches this reading found to the place are all the program has, and where
@@ -98,6 +102,7 @@ from __future__ import annotations
 
 from array import array
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
@@ -132,13 +137,29 @@ _WAYS = 16
 # How much code of a called function is read for what it gives back, and of all of them.
 _CALLEE_READ = 1 << 14
 _CALLEES_READ = 1 << 21
-# The most instructions of a callee that may leave registers alone, as one that clears memory.
+# The most instructions of a callee that may leave registers alone, as one that clears memory,
+# and how many are read for that in all.
 _STRAIGHT = 512
+_STRAIGHT_READ = 1 << 16
 # No member of a structure lies further from its start: a larger displacement is an address.
 _MEMBER = 1 << 16
 
 # With more slots than this, a call that is handed an address in the frame ends them all.
 _SLOTS_KEPT = 1024
+
+# The opcodes that make a value and bring none from elsewhere: arithmetic, an address computed,
+# a byte set, a part of a register widened; and those of two bytes.
+_COMPUTING = frozenset(
+    {0x63, 0x69, 0x6B, 0x80, 0x81, 0x82, 0x83, 0x88, 0x8A, 0x8D, 0x98, 0x99}
+    | {0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3, 0xF6, 0xF7, 0xFE, 0xFF}
+    | set(range(0xB0, 0xC0))
+)
+_COMPUTING_TWO_BYTE = frozenset(
+    {0x2C, 0x2D, 0x31, 0x50, 0xA2, 0xA4, 0xA5, 0xAB, 0xAC, 0xAD, 0xAF, 0xB3, 0xD7}
+    | {0xB6, 0xB7, 0xB8, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF}
+    | set(range(0x90, 0xA0))
+    | set(range(0xC8, 0xD0))
+)
 
 # The registers code that counts its texts hands arguments in, by name, in their order.
 _GO_NAMES = ("rax", "rbx", "rcx", "rdi", "rsi", "r8", "r9", "r10", "r11")
@@ -404,6 +425,8 @@ class _Block:
     # to, the frame there, and whether it is only what stands behind a call.
     parts: list[int] = field(default_factory=list)
     edges: list[tuple[int, int, _State, bool]] = field(default_factory=list)
+    # By place, how many branches of this block lead there.
+    branches: dict[int, int] = field(default_factory=dict)
     # Whether it returns, and whether a path leaves the function's own code.
     returns: bool = False
     outside: bool = False
@@ -442,6 +465,13 @@ class _Way:
 _State = tuple[_Frame, "_Frame | bool | None"]
 
 
+# A register a function gives a value back in: its start, the register, whether it counts texts.
+_Given = tuple[int, int, bool]
+# What a function gives back: the registers, each with those of other functions that must be
+# given for it to be a value of its own; and the registers it takes an argument in.
+_Summary = tuple[dict[int, frozenset[_Given]], frozenset[int]]
+
+
 class ArgumentLists:
     """Reads the lists of an image's functions, one function at a time.
 
@@ -471,8 +501,10 @@ class ArgumentLists:
         # The targets of calls whose result the code right behind one of them uses.
         self.returning: set[tuple[str, int]] = set()
         self.room = _CALLEES_READ
-        self._alone: dict[int, frozenset[int]] = {}
-        self._callees: dict[tuple[int, bool], tuple[frozenset[int], frozenset[int]]] = {}
+        self.straight_room = _STRAIGHT_READ
+        self._alone: dict[int, frozenset[int] | None] = {}
+        self._callees: dict[tuple[int, bool], _Summary] = {}
+        self._gives: dict[_Given, bool] = {}
 
     def of(
         self, start: int, ranges: Iterable[tuple[int, int]], counted: bool
@@ -481,28 +513,38 @@ class ArgumentLists:
         function = FunctionLists(self, start, ranges, counted)
         return function if function.read() and function.listing else None
 
-    def left_alone(self, target: int) -> frozenset[int]:
+    def left_alone(self, target: int) -> frozenset[int] | None:
         """The registers the function at ``target`` leaves as they are, where its code is one
-        straight run that calls nothing, as a helper's that clears or copies memory."""
-        found = self._alone.get(target)
-        if found is None:
-            found = self._alone[target] = self._left_alone(target)
-        return found
+        straight run that calls nothing, as a helper's that clears or copies memory; ``None``
+        where it is not, or was not read."""
+        if target not in self._alone:
+            self._alone[target] = self._left_alone(target)
+        return self._alone[target]
 
-    def _left_alone(self, target: int) -> frozenset[int]:
+    def _left_alone(self, target: int) -> frozenset[int] | None:
         section = self.section(target)
         if section is None:
-            return frozenset()
+            return None
         at, code = target - section[0], section[1]
         written: set[int] = set()
-        for _ in range(_STRAIGHT):
+        for _ in range(min(_STRAIGHT, self.straight_room)):
+            self.straight_room -= 1
             ins = decode(code, at, self.image.is64)
             if ins is None or ins.kind != "other":
                 returns = ins is not None and code[at] in (0xC2, 0xC3)
-                return frozenset(range(16)) - written if returns else frozenset()
+                return frozenset(range(16)) - written if returns else None
             written |= ins.writes
             at += ins.length
-        return frozenset()
+        return None
+
+    def called_at(self, at: int) -> tuple[tuple[str, int | str] | None, int | None]:
+        """What the call at ``at`` names, and the place it leads to where that is a function's."""
+        found = self.section(at)
+        ins = decode(found[1], at - found[0], self.image.is64) if found is not None else None
+        callee = self.callee(at, ins) if ins is not None else None
+        if ins is None or callee is None or callee[0] != "function":
+            return callee, None
+        return callee, at + ins.length + ins.target[1]
 
     def callee_read(self, target: int, counted: bool) -> tuple[frozenset[int], frozenset[int]]:
         """The registers the function at ``target`` leaves a value of its own in wherever it
@@ -513,10 +555,14 @@ class ArgumentLists:
         function puts an argument it came with into the room its caller keeps for that one: it
         takes that register, and what it gives back in it is its result, be it the same.
         """
+        gives, takes = self._summary(target, counted)
+        return frozenset(r for r in gives if self._is_given((target, r, counted))), takes
+
+    def _summary(self, target: int, counted: bool) -> _Summary:
         key = target, counted
         found = self._callees.get(key)
         if found is None:
-            found = self._callees[key] = frozenset(), frozenset()
+            found = self._callees[key] = {}, frozenset()
             section = self.section(target)
             if section is not None and self.room > 0:
                 end = min(target + _CALLEE_READ, section[0] + len(section[1]))
@@ -524,6 +570,35 @@ class ArgumentLists:
                 found = self._callees[key] = callee.summary()
                 self.room -= callee.bytes_read()
         return found
+
+    def _is_given(self, first: _Given) -> bool:
+        """Whether a function leaves a value of its own in a register, where that may be what a
+        call in it left there: then the function called must, and so on. Each is asked once."""
+        if first in self._gives:
+            return self._gives[first]
+        asked = {first}
+        queue = [first]
+        # By value, the ones that hang on it; and those that are not given.
+        hang: dict[_Given, list[_Given]] = {}
+        failed: list[_Given] = []
+        while queue:
+            one = queue.pop()
+            needs = self._summary(one[0], one[2])[0].get(one[1])
+            if needs is None or any(self._gives.get(need) is False for need in needs):
+                failed.append(one)
+                continue
+            for need in needs:
+                hang.setdefault(need, []).append(one)
+                if need not in asked and need not in self._gives:
+                    asked.add(need)
+                    queue.append(need)
+        self._gives.update(dict.fromkeys(asked, True))
+        while failed:
+            one = failed.pop()
+            if self._gives[one]:
+                self._gives[one] = False
+                failed += hang.get(one, ())
+        return self._gives[first]
 
     def word(self, at: int) -> int | None:
         """The word at ``at`` of the data, where neither the program nor the loader writes it."""
@@ -575,6 +650,8 @@ class FunctionLists:
         # The blocks only a path behind a call was seen to lead to.
         self.behind: set[int] = set()
         self.fits = True
+        # Whether an exception may lead to a handler: it can write a slot before the code goes on.
+        self.handled = any(map(self.image.has_handler, self.begins, self.ends))
         self.calls: dict[int, _Call] = {}
         # The calls handed a list, in the order of their addresses.
         self.listing: list[int] = []
@@ -596,6 +673,7 @@ class FunctionLists:
         # The lists left out since it is not certain that the call is handed them, or them alone.
         self.unpassed = 0
         self._before: Callable[[int, int], bool] | None = None
+        self._from_outside: set[int] | None = None
         self._made: dict[tuple[_Result, int], Made | None] = {}
         # Whether the blocks read note what the registers hold where a path leaves, the blocks
         # with an edge to each place, and what was found of both and of the values followed.
@@ -824,24 +902,20 @@ class FunctionLists:
         number = {part: n + 1 for n, part in enumerate(parts)}
         after: list[list[int]] = [[] for _ in range(len(parts) + 1)]
         before: list[list[int]] = [[] for _ in range(len(parts) + 1)]
-        own: set[int] = set()
 
         def lead(source: int, target: int) -> None:
             after[source].append(target)
             before[target].append(source)
 
-        entered = {self.start}
+        entered = {self.start, *self._entered()}
         for start, block in self.blocks.items():
             for one, other in zip(block.parts, block.parts[1:], strict=False):
                 lead(number[one], number[other])
             for source, target, _state, _behind in block.edges:
-                own.add(target)
                 if target in number:
                     lead(number[parts[bisect_right(parts, source) - 1]], number[target])
             if self.states[start][0].base == start * 4 + 1:
                 entered.add(start)
-        # A place only another function's branch, or none that was read, leads to.
-        entered |= {start for start in self.blocks if start not in own}
         for start in sorted(entered):
             if start in number:
                 lead(0, number[start])
@@ -869,6 +943,22 @@ class FunctionLists:
             return bool(opened[one]) and opened[one] < opened[other] <= closed[one]
 
         return ordered
+
+    def _entered(self) -> set[int]:
+        """The blocks a path of other code may come in at: a branch leads there that is not the
+        function's own, or nothing that was read does."""
+        if self._from_outside is None:
+            own = {edge[1] for block in self.blocks.values() for edge in block.edges}
+            branches: Counter[int] = Counter()
+            for block in self.blocks.values():
+                branches.update(block.branches)
+            self._from_outside = {
+                start
+                for start in self.blocks
+                if start != self.start
+                and (start not in own or branches[start] != self.program.branches(start))
+            }
+        return self._from_outside
 
     def _settled(self, value: _Value) -> _Value:
         """The value behind one loaded from a slot or held where paths meet, where it is one.
@@ -929,7 +1019,7 @@ class FunctionLists:
         """What the one store of a slot put there, or each of two; an argument of the function
         where none did, and where that is not certain only which load read it."""
         unknown: list[_Value] = [_Put(value.at, value.off)]
-        if self._unread or self._is_exposed(value.off):
+        if self.handled or self._unread or self._is_exposed(value.off):
             return unknown
         places = {value.off // self.word, (value.off + self.word - 1) // self.word}
         stores = {store for place in places for store in self._stores.get(place, ())}
@@ -948,6 +1038,8 @@ class FunctionLists:
         # On x64 the first four have a register each, and room here the callee may use.
         if rest or number < (5 if self.is64 else 1) or self.go or self._ways(self.start) is None:
             return None
+        if self._entered():
+            return None  # other code may have written it on the way
         return _Came(number, True)
 
     def _ways(self, at: int) -> list[_Way] | None:
@@ -995,26 +1087,25 @@ class FunctionLists:
 
     # What a called function gives back.
 
-    def summary(self) -> tuple[frozenset[int], frozenset[int]]:
-        """What :meth:`ArgumentLists.callee_read` says of this function."""
-        nothing: tuple[frozenset[int], frozenset[int]] = frozenset(), frozenset()
+    def summary(self) -> _Summary:
+        """What the function gives back and takes, for :meth:`ArgumentLists.callee_read`."""
         self._follow([(self.start, (_Frame(0, 0), False), False)])
         ending = [start for start, block in self.blocks.items() if block.returns]
         if not self.fits or not ending or any(b.outside for b in self.blocks.values()):
-            return nothing
+            return {}, frozenset()
         for block in self.blocks.values():
             for store in block.stores:
-                self._stores.setdefault(store[1], []).append(store)
+                last = store[1] + (store[2] or self.word) - 1
+                for place in range(store[1] // self.word, last // self.word + 1):
+                    self._stores.setdefault(place, []).append(store)
         ways = [way for start in ending for way in self._ways_out(start) if way.target is None]
         takes = self._taken_in() if self.go else set()
-        results = self.order if self.go else (0,)
-        gives = {
-            register
-            for register in results
-            if register in takes
-            or not any(self._may_be(way.get(register), register) for way in ways)
-        }
-        return frozenset(gives), frozenset(takes)
+        gives: dict[int, frozenset[_Given]] = {}
+        for register in self.order if self.go else (0,):
+            needs = self._needs(ways, register) if register not in takes else frozenset()
+            if needs is not None:
+                gives[register] = needs
+        return gives, frozenset(takes)
 
     def bytes_read(self) -> int:
         return sum(len(held) - held.count(0) for held in self.read_by.values())
@@ -1025,12 +1116,36 @@ class FunctionLists:
             value.register
             for block in self.blocks.values()
             for _at, off, _width, value in block.stores
-            if off > 0 and isinstance(value, _Met) and self._may_be(value, value.register)
+            if off > 0
+            and isinstance(value, _Met)
+            and _Met(self.start, value.register) in (self._ends_of(value) or ())
         }
 
-    def _may_be(self, value: _Value, register: int) -> bool:
-        """Whether ``value`` may be what ``register`` held when the function began."""
+    def _needs(self, ways: list[_Way], register: int) -> frozenset[_Given] | None:
+        """What must be given for the function to leave a value of its own in ``register`` on
+        each of ``ways``; ``None`` where one may bring what it held when the function began."""
+        needs: set[_Given] = set()
+        for way in ways:
+            for end in self._ends_of(way.get(register)) or [None]:
+                if isinstance(end, _Result):
+                    callee, target = self.program.called_at(end.call)
+                    if callee is None:
+                        return None
+                    if target is not None:
+                        needs.add((target, self.order[end.place] if self.go else 0, self.counted))
+                elif end is None or isinstance(end, _Loaded | _Read):
+                    return None
+                elif end == _Met(self.start, register):
+                    return None
+                elif isinstance(end, _Put) and not self._is_computed(end.at):
+                    return None
+        return frozenset(needs)
+
+    def _ends_of(self, value: _Value) -> set[_Value] | None:
+        """Every value that may stand behind ``value`` in a called function, each as far as it
+        can be followed; ``None`` where they are too many."""
         seen: set[_Value] = set()
+        ends: set[_Value] = set()
         queue = [value]
         while queue:
             one = queue.pop()
@@ -1038,35 +1153,43 @@ class FunctionLists:
                 continue
             seen.add(one)
             if len(seen) > _FOLLOWED:
-                return True
-            if isinstance(one, _Put) and self._is_put_back(one.at):
-                return True
+                return None
             if isinstance(one, _Loaded):
-                queue += [store[3] for store in self._stores.get(one.off, ())]
+                places = {one.off // self.word, (one.off + self.word - 1) // self.word}
+                stores = {store for place in places for store in self._stores.get(place, ())}
+                whole = [s[3] for s in stores if (s[1], s[2]) == (one.off, self.word)]
+                queue += whole
+                if len(whole) < len(stores) or not stores:
+                    ends.add(one)
             elif isinstance(one, _Met):
-                if one == _Met(self.start, register):
-                    return True
+                if one.at == self.start:
+                    ends.add(one)
                 queue += [
                     way.get(one.register)
                     for start in self._starts_to(one.at)
                     for way in self._ways_out(start)
                     if way.target == one.at
                 ]
-        return False
+            else:
+                ends.add(one)
+        return ends
 
-    def _is_put_back(self, at: int) -> bool:
-        """Whether the instruction at ``at`` loads a register from the stack, from a slot that
-        is not known: it may be the one the register was saved in."""
+    def _is_computed(self, at: int) -> bool:
+        """Whether the instruction at ``at`` makes a value of its own: an arithmetic one, one
+        that sets or widens a part of a register. A move, a load of a whole word, an exchange or
+        a choice may bring back what was saved."""
         found = self.program.section(at)
         if found is None:
-            return True
-        i = at - found[0]
-        while found[1][i] in _LEGACY_PREFIXES or (self.is64 and 0x40 <= found[1][i] <= 0x4F):
+            return False
+        code, i = found[1], at - found[0]
+        while code[i] in _LEGACY_PREFIXES or (self.is64 and 0x40 <= code[i] <= 0x4F):
             i += 1
-        op, modrm = found[1][i], found[1][i + 1]
-        if op == 0x8B:
-            return modrm >> 6 != 3 and modrm & 7 in (_SP, _BP) and modrm & 0xC7 != _BP
-        return 0x58 <= op <= 0x5F or op in (0x61, 0x8F, 0xC9)
+        op = code[i]
+        if op == 0x0F:
+            return code[i + 1] in _COMPUTING_TWO_BYTE
+        if op == 0x8D and code[i + 1] >> 6 == 0 and code[i + 1] & 7 not in (4, 5):
+            return False  # an address in a register alone: a move
+        return op < 0x50 or op in _COMPUTING
 
     def lists(self, texts: DataTexts) -> list[TextList]:
         """The lists that hold a text, or a value made from one, in the order of their calls."""
@@ -1268,13 +1391,9 @@ class FunctionLists:
     def _left_by(self, value: _Result) -> tuple[tuple[str, int | str] | None, frozenset[int]]:
         """What the call that left ``value`` names, where it is certain that what it calls put
         the value there, and the registers that one takes an argument in."""
-        nothing: frozenset[int] = frozenset()
-        found = self.program.section(value.call)
-        ins = decode(found[1], value.call - found[0], self.is64) if found is not None else None
-        callee = self.program.callee(value.call, ins) if ins is not None else None
-        if ins is None or callee is None or callee[0] != "function":
-            return callee, nothing
-        target = value.call + ins.length + ins.target[1]
+        callee, target = self.program.called_at(value.call)
+        if target is None:
+            return callee, frozenset()
         gives, takes = self.program.callee_read(target, self.counted)
         register = self.order[value.place] if self.go else 0
         return callee if register in gives else None, takes
@@ -1641,6 +1760,8 @@ class _Run:
         index = bisect_right(self.function.begins, target) - 1
         if index >= 0 and target < self.function.ends[index]:
             self.block.edges.append((at, target, (self.pointer, self.base), behind))
+            if branch:
+                self.block.branches[target] = self.block.branches.get(target, 0) + 1
             self._notes(target, branch, behind)
         else:
             self.block.outside = True
@@ -1798,10 +1919,13 @@ class _Run:
         if place is not None:
             self.block.saved = _lower(self.block.saved, place.off if place.base == 0 else _LOWEST)
 
-    def _takes(self, place: _Frame) -> None:
-        """The code has the address of a slot; one below the stack pointer is of none yet."""
+    def _takes(self, place: _Frame, onwards: bool = False) -> None:
+        """The code has the address of a slot; one below the stack pointer is of none yet, but
+        with ``onwards``, an index added, it may be of the ones above."""
         if place.base == self.pointer.base and place.off < self.pointer.off:
-            return
+            if not onwards:
+                return
+            place = self.pointer
         off = place.off if place.base == 0 else _LOWEST
         if off < 0:
             self.block.taken = _lower(self.block.taken, off)
@@ -1946,7 +2070,7 @@ class _Run:
             return
         place = _Frame(where.base, where.off + displacement)
         if index:
-            self._takes(place)
+            self._takes(place, onwards=True)
             self._fills(where, displacement)
             self.slots.clear()
             return
@@ -1995,6 +2119,8 @@ class _Run:
         op = code[i]
         end = at + ins.length
         if prefixes & {0x64, 0x65}:
+            if 0x64 in prefixes and not self.is64 and self._enters_handler(code, at, i):
+                self.function.handled = True
             # Another segment's memory is no slot of the frame.
             self._written_registers(ins)
             if self._is_kept_apart(code, i, end, rex, prefixes):
@@ -2054,10 +2180,24 @@ class _Run:
         whole = not self.is64 or bool(rex & 8)
         if code[i + 1] >> 6 != 3 or not whole or (code[i + 1] >> 3) & 7 not in (0, 5):
             return None
+        end = i + (3 if code[i] == 0x83 else 6)
+        number = int.from_bytes(code[i + 2 : end], "little", signed=True)
+        if not -_MEMBER < number < _MEMBER:
+            return None  # the address of a table, and the register an index into it
         value = None if register in (_SP, _BP) else self._get(register)
         if isinstance(value, _Moved):
             return register, value
         return (register, _Moved(value)) if isinstance(value, _Base) else None
+
+    def _enters_handler(self, code: Code, at: int, i: int) -> bool:
+        """Whether an x86 instruction, its opcode at ``i``, may store in ``fs:0``, where the chain
+        of handlers begins that a function enters its own in."""
+        if code[i] in (0xA2, 0xA3):
+            return not any(code[i + 1 : i + 5])
+        found = _store_operand(code, at)
+        if found is None:
+            return False
+        return code[found[0]] & 0xC7 != 5 or not any(code[found[0] + 1 : found[0] + 5])
 
     def _is_kept_apart(self, code: Code, i: int, end: int, rex: int, prefixes: set[int]) -> bool:
         """Whether a load through ``fs`` or ``gs`` is of the guard of the stack, or on x86 of the
@@ -2162,7 +2302,7 @@ class _Run:
                 if base == _BP and not displacement and not self.is64:
                     self._shares_frame()
                 if index:
-                    self._takes(value)
+                    self._takes(value, onwards=True)
                     self._loses(value)
                     self._saves(_Frame(-1, 0))
                     value = None
@@ -2347,16 +2487,16 @@ class _Run:
 
     def _kept_by(self, at: int, ins: Instruction) -> tuple[frozenset[int], frozenset[int]]:
         """The registers a callee of one straight run does not write, and with those the ones
-        every callee gives back as it found them."""
+        every callee gives back as it found them: on x86 one such run shows which it writes."""
         kind, place = ins.target
         place += at + ins.length if kind == "rel" or ins.rip_relative else 0
         self.last = at, (kind, place)
         if kind == "none":
             self.last = None
-        alone: frozenset[int] = frozenset()
-        if kind == "rel":
-            alone = self.function.program.left_alone(place) & _ALL_BUT_FRAME
-        if self.function.counted:
+        straight = self.function.program.left_alone(place) if kind == "rel" else None
+        alone = (straight or frozenset()) & _ALL_BUT_FRAME
+        if self.function.counted or (straight is not None and not self.is64):
+            # Nothing but the compiler's own use makes an x86 helper give registers back.
             return alone, alone
         return alone, alone | ((_KEPT_X64 if self.is64 else _KEPT_X86) & _ALL_BUT_FRAME)
 

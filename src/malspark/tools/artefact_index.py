@@ -656,7 +656,6 @@ class _Reader:
             if self.table is None
             else dict(zip(self.table.starts, self.table.names, strict=True))
         )
-        handled = self.image.handled_ranges
         routines = {
             start: Routine(
                 start,
@@ -665,7 +664,7 @@ class _Reader:
                 tuple(self.ranges_of.get(start, ())),
                 function.returns,
                 function.undecoded or function.shared,
-                any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                any(self.image.has_handler(*reach) for reach in self.ranges_of.get(start, ())),
                 function.unnamed_calls > 0 or bool(function.slot_calls),
                 function.data_refs,
                 names.get(start, ""),
