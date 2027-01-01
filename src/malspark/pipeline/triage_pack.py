@@ -5931,7 +5931,7 @@ def _over_functions(data: dict[str, Any], *, named: bool = False) -> str:
     few = f" ({', '.join(own)})" if named and 0 < count <= _STARTS_NAMED else ""
     return (
         f" over the {_n(count)} function{'' if count == 1 else 's'} it found before the "
-        f"analysis{few}"
+        f"analysis{few}{', library functions left out' if starts & library else ''}"
     )
 
 
@@ -6783,7 +6783,7 @@ def _indicators_not_listed(data: dict[str, Any]) -> str:
 
 
 # Said of the signatures' names: a family's name among them is the service's word too.
-SERVICE_S_NAMES = ", each by the name the sandbox service gives it, a family's too"
+SERVICE_S_NAMES = ", names as the sandbox service gives them"
 
 
 def _acted_by(data: Mapping[str, Any], name: str) -> str:

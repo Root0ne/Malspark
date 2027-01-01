@@ -9493,7 +9493,8 @@ def _recorded_text(
                     value = {key: _less(item, made) for key, item in value.items() if key != "pids"}
                 for key, item in reversed(list(value.items())):
                     if watches and (
-                        key == ACTED_BY_KEY or (key == INDICATOR_KINDS_KEY and "left_out" in value)
+                        (key == ACTED_BY_KEY and "indicators_stated" in value)
+                        or (key == INDICATOR_KINDS_KEY and "left_out" in value)
                     ):
                         # The answer's words on its rows, listed or not: no row of the record.
                         continue

@@ -42,6 +42,7 @@ from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
 from malspark.core.settings_catalog import names_a_credential_value
+from malspark.core.settings_masking import masked_text
 from malspark.core.undeclared_tools import entry_code_kind
 from malspark.pipeline.triage_pack import (
     LOOKUP_NOT_MADE_NOTE,
@@ -429,7 +430,7 @@ def _code_read_line(listed: Listed) -> str:
 # The most characters of the line of the functions whose code is held: it is paid at every turn.
 _CODE_READ_CHARS = 200
 # What the failed calls are, said before them.
-FAILED_CALLS = "failed calls (these calls gave no answer)"
+FAILED_CALLS = "failed calls (no answer)"
 # The most failed calls told with what they asked for, and the characters of it.
 _FAILED_TOLD = 4
 _ASKED_CHARS = 60
@@ -494,8 +495,8 @@ def _asked(args: Any, sample: Iterable[str]) -> str:
     """A call's own arguments on one line, cut: the texts, without those that name the sample.
 
     A number bounds an answer and is none of what was asked for. A path stands by its file
-    name, and an argument whose name says a credential is left out: the line is repeated at
-    every turn.
+    name, an argument whose name says a credential is left out and one written in a text is
+    masked: the line is repeated at every turn.
     """
     if not isinstance(args, Mapping):
         return ""
@@ -505,24 +506,27 @@ def _asked(args: Any, sample: Iterable[str]) -> str:
         if names_a_credential_value(str(key)):
             continue
         for one in value if isinstance(value, list) else [value]:
-            text = " ".join(one.split()) if isinstance(one, str) else ""
+            # The folders go first: one named after the sample may hold any file carved from it.
+            text = (
+                _paths_by_name(masked_text(" ".join(one.split()))) if isinstance(one, str) else ""
+            )
             if text and not any(name in text.lower() for name in names):
-                said.append(_paths_by_name(text))
+                said.append(text)
     asked = ", ".join(said)
     return pack_escaped(asked if len(asked) <= _ASKED_CHARS else asked[: _ASKED_CHARS - 1] + "…")
 
 
-# The folders of an absolute path: a whole text's, spaces and all, and a path's within a text.
+# The folders of an absolute path: a text's first one, spaces and all, and a path's within a text.
 # A backslash alone begins none: a pattern to search for does.
 _ROOT = r"(?:(?:~|[A-Za-z]:)[\\/]|/)"
-_FOLDERS = re.compile(_ROOT + r".*[\\/](?=.)")
+_FOLDERS = re.compile(_ROOT + r"(?:(?!\s" + _ROOT + r").)*[\\/](?=.)")
 _FOLDERS_WITHIN = re.compile(r"(?<![^\s\"'=])" + _ROOT + r"[^\s\"']*[\\/](?=[^\s\"'\\/])")
 
 
 def _paths_by_name(text: str) -> str:
     """``text`` with each absolute path in it by its last part, without the folders before it."""
     whole = _FOLDERS.match(text)
-    return text[whole.end() :] if whole else _FOLDERS_WITHIN.sub("", text)
+    return _FOLDERS_WITHIN.sub("", text[whole.end() :] if whole else text)
 
 
 def _index_rows_held(entry: LedgerEntry) -> bool:

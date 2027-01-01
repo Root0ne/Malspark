@@ -1516,15 +1516,19 @@ class SignatureIndicators:
         """Which images acted in ``name``'s indicators, each with its rows; ``""`` for none named.
 
         ``wmic.exe ×8``; the side of the sample's process tree stands after the images of each
-        side, unless all are in the tree. Rows that name no acting process are counted last.
+        side, unless all are in the tree. Rows that name no acting process are counted last. An
+        image is one however its letters are cased, in the spelling met first.
         """
         sides: dict[Any, Counter[str]] = {}
+        spelt: dict[str, str] = {}
         unnamed = 0
         for one, times in zip(*self.resolved(name), strict=True):
             process = one.get(PROCESS)
             if isinstance(process, dict):
                 side = process.get(SAMPLE_TREE_KEY)
-                sides.setdefault(side, Counter())[_image_said(process)] += times
+                image = _image_said(process)
+                image = spelt.setdefault(image.lower(), image)
+                sides.setdefault(side, Counter())[image] += times
             else:
                 unnamed += times
         if not sides:
@@ -1554,8 +1558,10 @@ class SignatureIndicators:
         rows: Counter[str] = Counter()
         acts: dict[str, dict[str, Counter[str]]] = {}
         started: Counter[str] = Counter()
+        spelt: dict[str, str] = {}
         for one, times in zip(*self.resolved(name), strict=True):
             who = _pair_said(one.get(PROCESS), one.get(TARGET))
+            who = spelt.setdefault(who.lower(), who)
             rows[who] += times
             values = one.get(VALUES)
             held = ", ".join(f"{k}={v}" for k, v in (values or {}).items())

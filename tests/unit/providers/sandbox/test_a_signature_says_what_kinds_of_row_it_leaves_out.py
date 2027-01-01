@@ -71,6 +71,11 @@ class TestTheSignatureRowsLeftOut:
             "shell.exe ×1 outside the sample's process tree"
         )
 
+    def test_an_image_is_one_however_its_letters_are_cased(self) -> None:
+        rows = [{"process": {"id": str(n), "image": i}} for n, i in enumerate(("A.exe", "a.EXE"))]
+        assert _Resolved(rows).acted_by("writes").startswith("A.exe ×2")
+        assert len(_Resolved(rows).kinds("writes")) == 1
+
     TWICE = {"process": {"id": "5", "not_settled": "the task lists 2"}, "target": {"id": "6"}}
 
     def test_an_id_listed_twice_is_said_to_be_that(self) -> None:
@@ -90,6 +95,10 @@ class TestTheSignatureRowsLeftOut:
         read = entry(15, "sandbox_signatures", answer)
         counted, _left = _recorded_text(read, None, _Placer(made), "sandbox_signatures")
         assert "shell.exe" not in counted
+        # A tool's own word of that name, beside no indicators of ours, is a record as it was.
+        own = entry(15, "sandbox_signatures", {"acted_by": "made-up.exe"})
+        counted, _left = _recorded_text(own, None, _Placer(made), "sandbox_signatures")
+        assert "made-up.exe" in counted
 
     def test_a_count_equal_to_a_process_id_stays_in_the_words(self) -> None:
         held = {"process": {"id": "4"}, "target": {"id": "7"}}

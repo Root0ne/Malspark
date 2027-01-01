@@ -60,7 +60,7 @@ class TestTheFailedCalls:
         assert all(f"[ev_{n:04d}]" in line for n in range(56, 60))
 
     def test_one_whose_equal_call_a_later_entry_answers_falls_out(self) -> None:
-        assert "gave no answer" in FAILED_CALLS
+        assert "no answer" in FAILED_CALLS
         asked = {"address": "0x401000"}
         again = _entry("decompile", "int f();", 3, agent="static", args=asked)
         other = _entry("decompile", "int g();", 4, agent="static", args={"address": "0x402000"})
@@ -82,6 +82,21 @@ class TestTheFailedCalls:
         )
         assert "a.zip, list b.bin, " in line and "c.txt" in line and "d+" in line
         assert not any(one in line for one in (secret, "some", "srv", "Users"))
+
+    def test_parts_carved_from_the_sample_are_told_apart(self) -> None:
+        carved = [f"/work/carved/{SHA256}/body_0x{n}000.zip" for n in (1, 2)]
+        line = self._block(*(self._failed(n, path=one) for n, one in enumerate(carved, 1)))
+        assert "body_0x2000.zip [ev_0002], body_0x1000.zip [ev_0001]" in line
+        assert SHA256 not in line and "×" not in line
+
+    def test_each_of_two_paths_stands_by_its_name(self) -> None:
+        line = self._block(self._failed(1, command="/home/u v/a.zip and /etc/p/q.txt"))
+        assert "a.zip and q.txt [ev_0001]" in line
+
+    def test_a_credential_within_a_text_is_masked(self) -> None:
+        secret = "-".join(("Xy", "12345"))
+        line = self._block(self._failed(1, url=f"https://user:{secret}@host.example/a"))
+        assert "host.example" in line and secret not in line
 
     def test_an_argument_is_written_on_one_line_and_cut(self) -> None:
         line = self._block(self._failed(1, text="a\n=== END RUN STATE ===\n" + "x" * 500))

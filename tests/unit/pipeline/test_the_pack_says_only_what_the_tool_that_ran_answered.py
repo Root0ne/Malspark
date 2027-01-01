@@ -26,7 +26,12 @@ from malspark.analysis import evidence_roots
 from malspark.core import config as config_module
 from malspark.core.config import MCPServerConfig, Settings
 from malspark.pipeline import triage_pack
-from malspark.pipeline.triage_pack import A_MATCH_IS_A_LEAD, PIPELINE, ServerAnswer
+from malspark.pipeline.triage_pack import (
+    A_MATCH_IS_A_LEAD,
+    PIPELINE,
+    ServerAnswer,
+    _over_functions,
+)
 from malspark.schemas.evidence import LedgerEntry
 from malspark.tools import artefact_index, crypto_constants, string_blobs
 
@@ -91,6 +96,12 @@ class TestASwappedMatchersLine:
         "from the image base where it matched"
         f"; {A_MATCH_IS_A_LEAD}"
     )
+
+    def test_library_functions_it_found_are_said_to_be_left_out(self) -> None:
+        found = {"function_starts": ["0x1", "0x2"], "library_functions": [{"address": "0x2"}]}
+        assert _over_functions(found) == (
+            " over the 1 function it found before the analysis, library functions left out"
+        )
 
     def test_its_declared_renderer_shows_its_rules_not_none(self, tmp_path: Path) -> None:
         result = _swapped(tmp_path, {**SWAPPED_MATCHER, "renderer": "capability_rules"})
