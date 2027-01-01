@@ -97,7 +97,7 @@ jobs:
   test-shard:
     name: Tests (3.13, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    # A shard's share of the tests is about 28 minutes; a slow runner takes half
+    # A shard's share of the tests is about 30 minutes; a slow runner takes half
     # as long again.
     timeout-minutes: 60
     needs: quality

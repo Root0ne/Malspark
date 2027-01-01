@@ -2055,7 +2055,7 @@
   "test_the_detonation_states_the_analysis_time_the_sandbox_gave.py": 1.5,
   "test_the_dev_targets_take_extra_compose_files.py": 1.4,
   "test_the_licences_name_what_the_tree_holds.py": 0.2,
-  "test_the_linear_cost_measure_holds_under_load.py": 226.8,
+  "test_the_linear_cost_measure_holds_under_load.py": 40.0,
   "test_the_package_imports_where_posix_is_missing.py": 64.4,
   "test_the_production_stack_cannot_rewrite_its_own_code.py": 0.5,
   "test_the_published_benchmark_numbers_agree_with_one_another.py": 0.8,
