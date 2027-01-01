@@ -63,6 +63,7 @@ from malspark.agents.tool_fence import (
     quoted_value,
     template_tokens_written_out,
 )
+from malspark.analysis.detonation_record import recorded_runs
 from malspark.analysis.sandbox_sections import ItemIndex
 from malspark.core.config import REPORTER_AGENT_KEY
 from malspark.core.logger import logger
@@ -217,6 +218,7 @@ from malspark.reporting.models import (
     TechnicalSubsection,
 )
 from malspark.reporting.publish_words import NO_PUBLISHED_NETWORK
+from malspark.reporting.recorded_kinds import RecordReader
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.section_selection import (
     ELSEWHERE_CHARS,
@@ -2535,6 +2537,9 @@ class ReportComposer:
         held = held_text(report)
         firsts = first_claim_sentences(report)
         reader = ValueReader.of(report)
+        recorded = RecordReader(
+            recorded_runs(self._entries.entries.values() if self._entries is not None else ())
+        )
         # Each published technique's claims: a procedure is held to the checks
         # its own technique's claims state.
         technique_claims = {
@@ -2680,6 +2685,7 @@ class ReportComposer:
                     lambda p: procedure_violations(p, published_ids),
                     lambda p: procedure_value_violations(p, firsts, reader),
                     lambda p: check_value_violations(p, technique_claims),
+                    recorded.procedure_violations,
                 ],
                 _procedures,
             ),

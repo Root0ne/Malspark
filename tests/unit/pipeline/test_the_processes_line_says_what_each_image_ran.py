@@ -89,9 +89,8 @@ class TestTheLine:
         twelve = [_row(TOOL, f"tool /m{at}") for at in range(12)]
         assert "distinct" not in _line(twelve) and '"tool /m11"' in _line(twelve)
         repeated = _line([*twelve, _row(TOOL, "TOOL /m0")])
-        assert (
-            "(13 distinct command lines recorded, 12 shown here, 1 more in [ev_0007])"
-        ) in repeated
+        assert '×13 in all, by command: ×2 "tool /m0" and 1 more like it; ×1 "tool /m1"' in repeated
+        assert repeated.endswith("`sandbox_processes` lists every row, its command line whole")
         more = _line([*twelve, _row(TOOL, "tool /m12")])
         assert (
             "(13 distinct command lines of 13 kinds recorded, 12 shown here, 1 more in [ev_0007])"
@@ -119,19 +118,20 @@ class TestTheLine:
     def test_a_command_of_another_kind_is_shown_before_one_more_of_a_repeat(self) -> None:
         rows = [_row(TOOL, f"tool stop service{at}") for at in range(40)]
         line = _line([*rows, _row(TOOL, "tool add /start auto")])
-        assert "(41 distinct command lines recorded, 6 shown here, 35 more in [ev_0007])" in line
-        assert '"tool stop service4", "tool add /start auto"; `sandbox_processes`' in line
+        assert '"tool stop service4", …); ×1 "tool add /start auto"; `sandbox_processes`' in line
 
     def test_the_image_s_count_is_never_left_to_read_as_one_command_s(self) -> None:
         stops = [_row(TOOL, f"tool stop service{at}") for at in range(40)] * 2
         shares = [_row(TOOL, "tool share x")] * 2
         line = _line([*stops, *shares])
-        assert "tool.exe ×82 (41 distinct command lines recorded, 6 shown here, " in line
-        assert "each command line ×2)" in line
-        assert '"tool stop service0" (one of 40 such lines, ×80 together), ' in line
-        uneven = _line([*stops, *shares, _row(TOOL, "tool share x")])
-        assert '"tool share x" (×3)' in uneven and "each command line" not in uneven
-        assert '"tool stop service0" (×2; one of 40 such lines, ×80 together)' in uneven
+        assert (
+            'tool.exe ×82 in all, by command: ×80 "tool stop service0" and 39 more like it '
+            '("tool stop service1", "tool stop service2", "tool stop service3", '
+            '"tool stop service4", …); ×2 "tool share x"; '
+        ) in line
+        assert "distinct" not in line and "each command line" not in line
+        unstated = _line([*stops, *shares, _row(TOOL)])
+        assert '×2 "tool share x"; ×1 with no command line recorded' in unstated
         assert "tool.exe ×6 (each command line ×2): " in _line(
             [_row(TOOL, f"tool clear {name}") for name in "abc"] * 2
         )

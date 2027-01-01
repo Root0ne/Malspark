@@ -705,7 +705,9 @@ def test_the_stored_run_s_false_rewrite_is_not_put_in_and_a_true_one_is() -> Non
     done, _ = _ask(report, ledger, {"sentences": [row]}, {"sentences": [row]})
     # Not put in, and not kept: the closing paragraph leaves the sentence out (T-554).
     _left_out_alone(report, done, body)
-    assert done.summary["not_applied"] == 0
+    # The one counted is the keep the helper adds for a section 5 sentence that calls the
+    # sandbox without a file record, where its entry lists dropped files.
+    assert done.summary["not_applied"] == 1
     # The same claim covered by the emulation call that stands is not put in either.
     covered = (
         "The reversing tools for emulation, batch decompilation and disassembly failed, so the "

@@ -680,8 +680,11 @@ def test_haiku8_s_reported_claims_are_held_not_qualified() -> None:
         "The statement that the 0x6328 and 0x3074",
     ]
     assert all(s in evasion.held for s in reported)
-    counts, _found = apply_rows({"sentences": []}, passages)
-    assert counts["qualified"] == 0
+    counts, found = apply_rows({"sentences": []}, passages)
+    # Only the sentence that says no file record is carried, where dropped files are listed.
+    assert counts["qualified"] == 1
+    (qualified,) = [v.message for v in found if v.code == QUALIFIED_CODE]
+    assert "record.1, what the detonations recorded" in qualified
 
 
 def test_haiku11_s_whole_code_absence_and_closing_denials_are_held() -> None:
