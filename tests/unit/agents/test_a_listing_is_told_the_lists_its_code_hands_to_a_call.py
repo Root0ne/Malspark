@@ -2,7 +2,7 @@
 
 A decompiler writes such a list as many stores into its frame, in an order of its own. The
 index read each one from the code, so it is said as one line, in its order, under what is
-called; what the file does not fix is said to be made at run time. A list is of a listing that
+called; what the file does not fix is said to be set at run time. A list is of a listing that
 names the function, every text of the list and what is called.
 """
 
@@ -77,8 +77,8 @@ def _code(*texts: str, function: int = F, callee: int | None = RUN) -> str:
 USED = WORDS[:3]
 CALLS = "Calls that are handed texts, the texts in their order."
 LINE = (
-    '0x401080 `program "first part of it" <made at run time> '
-    '<made at run time from "second part of it">`'
+    '0x401080 `program "first part of it" <set at run time> '
+    '<set at run time from "second part of it">`'
 )
 SAID = f"{CALLS} To 0x402000 tool.run: {LINE}."
 
@@ -86,7 +86,7 @@ SAID = f"{CALLS} To 0x402000 tool.run: {LINE}."
 def test_the_lists_stand_first_in_the_note_whole_and_in_order() -> None:
     note = _notes().note(_listing(), _code(*USED))
     assert f"cite [ev_0024] for it. {SAID} {MADE_SAID}. Where the texts of" in note
-    assert note.count("made at run time> or ?") == 1 and "not read" not in note
+    assert note.count("set at run time> or ?") == 1 and "not read" not in note
 
 
 def test_the_lists_of_one_listing_are_in_the_order_of_their_calls() -> None:
@@ -162,7 +162,7 @@ def test_what_a_call_was_given_and_the_index_did_not_read_is_said_in_its_place()
     row = _row(F, [_call(before=[None, "program"], items=items, entries=2)])
     note = _notes(_index(row)).note(_listing(), _code(*USED))
     assert (
-        '`<made at run time> program <made at run time from "first part of it", ?, '
+        '`<set at run time> program <set at run time from "first part of it", ?, '
         '"second part of it"> "second part of it"`.'
     ) in note
 
@@ -296,7 +296,7 @@ def test_what_a_mark_is_stands_once_in_a_conversation() -> None:
         ({"before_left_out": 2}, "`program <2 more texts not written here> "),
         ({"items_left_out": 4, "entries": 7}, " <4 more values not written here>`"),
         ({"texts_shortened": 1}, " <1 text written in part>`"),
-        ({"ends_at_null": True}, " <made at run time, or the end of the list> "),
+        ({"ends_at_null": True}, " <set at run time, or the end of the list> "),
     ],
 )
 def test_what_is_called_and_what_is_left_out(changes: dict[str, Any], said: str) -> None:
@@ -330,3 +330,15 @@ def test_the_cost_grows_with_the_lists_and_the_listing() -> None:
         return _notes(_index(row)), f"void FUN_{F:08x}(void)\n{{\n{code}\n}}"
 
     assert_scales(build, 400, lambda held: held[0].note(_listing(), held[1]))
+
+
+def test_the_mark_holds_for_a_value_the_code_chooses_between_fixed_texts() -> None:
+    assert "made at run time" not in MADE_SAID
+    assert "made, loaded or chosen among fixed texts while the program runs" in MADE_SAID
+
+
+def test_a_text_that_is_a_question_mark_is_not_taken_for_the_mark() -> None:
+    row = _row(F, [_call(items=[SECOND, "?", "/h"])])
+    assert '`program "second part of it" "?" /h`' in _notes(_index(row)).note(
+        _listing(), _code(*USED)
+    )

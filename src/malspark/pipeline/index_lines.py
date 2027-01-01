@@ -292,18 +292,22 @@ def _own_lines(
     room: int | None,
     read: ProgramMap,
 ) -> list[str]:
-    """The lines of the functions of the program's own: whole, or each within its bound."""
-    left = OWN_LINE_CHARS * len(rows)
+    """The lines of the functions of the program's own: whole, else whole without the calls that
+    are handed texts and the callers' names, or each within its bound."""
+    most = OWN_LINE_CHARS * len(rows)
     if room is not None:
-        left = min(left, room)
-    whole = []
-    for row, function in rows:
-        line = _whole_line(row, entry_id, labels, function, left, read)
-        if line is None:
-            return [_own_line(row, entry_id, labels, function, read) for row, function in rows]
-        whole.append(line)
-        left -= len(line) + 1
-    return whole
+        most = min(most, room)
+    for shown in (read, None):
+        left, whole = most, []
+        for row, function in rows:
+            line = _whole_line(row, entry_id, labels, function, left, shown)
+            if line is None:
+                break
+            whole.append(line)
+            left -= len(line) + 1
+        else:
+            return whole
+    return [_own_line(row, entry_id, labels, function, read) for row, function in rows]
 
 
 def _whole_line(
@@ -312,19 +316,21 @@ def _whole_line(
     labels: Mapping[str, str],
     function: ProgramFunction,
     room: int,
-    read: ProgramMap,
+    read: ProgramMap | None,
 ) -> str | None:
-    """The line with all the row states written out, or ``None`` where it does not fit ``room``."""
+    """The line with all the row states written out, or ``None`` where it does not fit ``room``.
+
+    Without ``read`` its texts stand apart from the calls that take them."""
     # Nothing is written before its bare characters are known to fit: a file can hold a text
     # of any length, and a character is written in ten at the most.
     bare = sum(len(text) for _key, text, _cell in row_texts(row))
     if bare + sum(len(table.texts) for table in function.tables) > room:
         return None
-    calls = read.lists_of.get(function.address, ())
+    calls = read.lists_of.get(function.address, ()) if read is not None else ()
     if bare + sum(map(len, texts_handed(calls))) > room * _HANDED_AGAIN:
         return None
     groups = [
-        *_call_groups(calls, read),
+        *(_call_groups(calls, read) if read is not None else ()),
         *_text_groups(row, entry_id, room, calls),
         *_table_groups(function.tables, room),
         *_name_groups(row, entry_id),

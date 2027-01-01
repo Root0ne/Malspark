@@ -4,13 +4,13 @@ The function index states which texts the code hands to a call (``program_map.Ha
 The note beside a code listing, the index's lines in the pack and whoever reads a quoted line
 again write such a call with the functions here, so it reads the same everywhere::
 
-    0x401080 `tool /in "a name" <made at run time> <made at run time from "%s.bat", ?>`
+    0x401080 `tool /in "a name" <set at run time> <set at run time from "%s.bat", ?>`
 
 A text of one plain word stands as it is and any other in quotation marks. What the code does
 not fix stands between angle brackets, which no plain word holds:
 
-* ``<made at run time>`` is one argument or more for which the index has no fixed text;
-* ``<made at run time from …>`` is what another call gave back, by the texts that call was
+* ``<set at run time>`` is one argument or more for which the index has no fixed text;
+* ``<set at run time from …>`` is what another call gave back, by the texts that call was
   given. What it did with them is not known, so they are never joined; ``?`` among them is
   one argument or more without a fixed text.
 
@@ -34,11 +34,12 @@ __all__ = [
     "texts_handed",
 ]
 
-MADE = "made at run time"
+MADE = "set at run time"
 # What a reader of such lines is told once of the marks.
 MADE_SAID = (
-    "Where <made at run time> or ? stands, the index has no fixed text for one argument or "
-    "more; the code at the call shows where it comes from"
+    "Where <set at run time> or ? stands, the index has read no one fixed text for an argument "
+    "or more: it is made, loaded or chosen among fixed texts while the program runs; the code at "
+    "the call shows which"
 )
 # A text that stands without quotation marks: no white space, no quotation mark and no bracket
 # a mark of ours is written in.
@@ -54,9 +55,11 @@ def _quoted(text: str) -> str:
 
 
 def _word(text: str, quoted: Callable[[str], str]) -> str:
-    """A text as a word of the line: as it is where nothing in it needs a quotation mark."""
+    """A text as a word of the line: as it is where nothing in it needs a quotation mark.
+
+    A question mark alone stands in one, since it is a mark of ours without."""
     said = quoted(text)
-    bare = _PLAIN_WORD.fullmatch(text) is not None and said == f'"{text}"'
+    bare = _PLAIN_WORD.fullmatch(text) is not None and said == f'"{text}"' and text != "?"
     return text if bare else said
 
 

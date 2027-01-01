@@ -1202,7 +1202,7 @@ def test_library_functions_are_named_a_few_the_rarest_part_first_and_counted() -
     notes = _notes(_index(function_names=names))
     said = notes.note(_listing(), listing)
     assert "Functions: 0x420000 os/exec.(*Cmd).Run; 0x410000 runtime.helper0; " in said
-    assert said.count("runtime.helper") == 7 and said.endswith(f", 0x4101d0; {_SERVED}.")
+    assert said.count("runtime.helper") == 7 and said.endswith(f" more; {_SERVED}.")
     assert "Not shown here, and so not absent: the functions 0x410070, 0x410080, " in said
     assert "runtime.helper7" in notes.note(_listing(), listing)
     # Where the index does not say which code is the program's own, every name counts alike.
@@ -1504,6 +1504,16 @@ def test_a_fact_of_the_note_is_held_by_the_index_entry() -> None:
     # A citation of the listing alone, which shows the address only, is offered the index.
     found = asked("ev_0100")
     assert found and all("ev_0024" in finding.message for finding in found)
+
+
+def test_naming_what_is_left_out_takes_little_from_what_is_said() -> None:
+    at = [0x53D000 + 0x40 * n for n in range(200)]
+    texts = [{"text": f"a text with the number {n:03d}", "at": hex(a)} for n, a in enumerate(at)]
+    index = _index(rows=[{"function": "0x401000", "plain_strings": texts}])
+    said = _notes(index).note(_listing(), "\n".join(f"  &DAT_{a:08x};" for a in at))
+    told, left = said.split(" Not shown here, and so not absent: ")
+    assert len(left) <= 320 and " more; " in left
+    assert 3_600 < len(told) and len(said) <= MAX_NOTE_CHARS
 
 
 def test_data_the_index_reads_no_text_at_is_named() -> None:

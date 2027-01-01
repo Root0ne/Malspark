@@ -381,13 +381,27 @@ class TestTheProgramsOwnFunctionsStandFirst:
         head, line = render_pack([index], 0).split("\n")[:2]
         assert (
             '): 1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
-            '<made at run time>`; 1 plain string in none of these calls: "apart"; called by 0'
+            '<set at run time>`; 1 plain string in none of these calls: "apart"; called by 0'
         ) in line
         # What the mark is stands in the head, and only where a line holds one.
-        assert head.count("where <made at run time> or ? stands, the index has no") == 1
+        assert head.count("where <set at run time> or ? stands, the index has read") == 1
         own["text_lists"] = [run | {"items": ["/in", "the first"], "entries": 2}]
         head, line = render_pack([_with_own({0x7000: own})], 0).split("\n")[:2]
-        assert "made at run time" not in head + line and '`tool /in "the first"`' in line
+        assert "set at run time" not in head + line and '`tool /in "the first"`' in line
+
+    def test_where_the_calls_do_not_fit_the_lines_are_whole_without_them(self) -> None:
+        texts = [f"text number {i} " + "y" * 280 for i in range(10)]
+        calls = [
+            {"at": hex(BASE + 0x7010 + i), "callee": "0x409000", "entries": 10, "items": texts}
+            for i in range(3)
+        ]
+        own = {
+            0x7000: {"plain_strings": _texts(*texts), "text_lists": calls},
+            **{0x7100 + 0x100 * i: {"plain_strings": _texts("w")} for i in range(5)},
+        }
+        line = render_pack([_with_own(own)], 0).split("\n")[1]
+        assert "10 plain strings: " in line and "handed texts" not in line
+        assert all(f'"{text}"' in line for text in texts) and SERVES_IT_WHOLE not in line
 
     def test_the_first_functions_that_call_one_are_named(self) -> None:
         callers = [hex(BASE + 0x7100 + 0x10 * i) for i in range(5)]

@@ -62,8 +62,13 @@ class _Store:
 
 
 def _stores(listing: str) -> Iterator[_Store | None]:
-    """Each store of a number, in order; ``None`` where its place is not read."""
+    """Each store of a number, in order; ``None`` where its place is not read, and where
+    anything else stands between two: an assignment, a call, another path."""
+    end = 0
     for match in _STORE.finditer(listing):
+        if listing[end : match.start()].strip():
+            yield None
+        end = match.end()
         place, value = match.group(1).strip(), int(match.group(2), 0)
         if m := _THROUGH.fullmatch(place):
             width = _WIDTHS.get(m.group(1).lower(), 0)

@@ -138,9 +138,7 @@ _CALLED_TEXT_CHARS = 80
 _CALLED_IMPORTS = 3
 # How much of a text that stands in a call above is repeated beside its address.
 _HANDED_TEXT_CHARS = 32
-# The part of a note kept for its last sentences, which name what it leaves out: one in so
-# many of its characters, and no fewer than these.
-_LEFT_OUT_SHARE = 4
+# The characters of a note kept for the sentence that names what it leaves out.
 _LEFT_OUT_ROOM = 320
 # How much of a text a listing shows where it shows the text.
 _SHOWN_CHARS = 16
@@ -866,12 +864,11 @@ def _written(
             rest["handed" if fact.part == "text" and fact.text in handed else fact.part].append(
                 fact
             )
-    naming = max(_LEFT_OUT_ROOM, limit // _LEFT_OUT_SHARE)
     said: dict[str, list[str]] = {}
-    for reserved in (0, naming):
+    for reserved in (0, _LEFT_OUT_ROOM):
         room = limit - len(head) - reserved
         if before or above:
-            room -= naming // 2
+            room -= _LEFT_OUT_ROOM // 2
         said = {}
         told, left, repeated = [*called], [*calls_left], [*before]
         libraries = 0
@@ -904,7 +901,7 @@ def _written(
     note = head + calls
     note += "".join(f" {_PARTS[p]}: {'; '.join(said[p])}." for p in _PARTS if p in said)
     if left:
-        room = naming - len(NOT_SHOWN) - len(SERVED_BY)
+        room = _LEFT_OUT_ROOM - len(NOT_SHOWN) - len(SERVED_BY)
         # What those texts say stands in the calls, so their addresses are counted alone.
         of_calls = {id(fact) for fact in rest["handed"]}
         parts = [_named((fact for fact in left if id(fact) not in of_calls), room)]
@@ -912,7 +909,7 @@ def _written(
             parts.append(f"where {_counted(count, 'text', 'texts')} of these calls stand")
         note += NOT_SHOWN.format(named=", ".join(filter(None, parts)), served=SERVED_BY)
     if repeated:
-        note += SAID_BEFORE.format(named=_named(repeated, naming // 2 - len(SAID_BEFORE)))
+        note += SAID_BEFORE.format(named=_named(repeated, _LEFT_OUT_ROOM // 2 - len(SAID_BEFORE)))
     return note, told
 
 

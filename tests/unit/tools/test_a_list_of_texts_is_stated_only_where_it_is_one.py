@@ -170,7 +170,7 @@ class TestAListAnEntryMayEnd:
         )
         assert (cell["items"], cell["ends_at_null"]) == (["first part", None], True)
         (one,) = _lists({"text_lists": [cell]}, 0x1000)
-        assert handed_words(one) == '`"first part" <made at run time, or the end of the list>`'
+        assert handed_words(one) == '`"first part" <set at run time, or the end of the list>`'
 
     def test_a_list_of_texts_alone_and_one_with_its_number_say_nothing(self) -> None:
         ((one,), _unsure) = _read(TestATextTheProgramMayWrite.BODY, data=ENDED)

@@ -54,6 +54,19 @@ def test_four_bytes_count_where_the_next_store_goes_on_right_behind() -> None:
     assert _read(f"{first}  *(undefined4 *)((int)q + 4){second}") == []
 
 
+@pytest.mark.parametrize(
+    "between",
+    ["  p = FUN_00401200(8);\n", "}\nelse {\n", "  FUN_00401200(p);\n"],
+    ids=["another place", "another path", "a call"],
+)
+def test_stores_with_anything_between_them_are_not_joined(between: str) -> None:
+    first, second = (
+        f"  {at} = {hex(value)};\n" for at, value in (("*p", OPEN), ("p[1]", OPEN + 1))
+    )
+    assert _read(first + second) == [("--open--.-open--", 1)]
+    assert _read(first + between + second) == [("--open--", 0), (".-open--", 0)]
+
+
 def _noted(listing: str) -> str:
     row = {"function": "0x401000", "plain_strings": [{"text": "a text", "at": "0x409000"}]}
     entry = LedgerEntry(
