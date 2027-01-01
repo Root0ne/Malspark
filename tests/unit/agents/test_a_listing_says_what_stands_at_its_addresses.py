@@ -1504,3 +1504,29 @@ def test_a_fact_of_the_note_is_held_by_the_index_entry() -> None:
     # A citation of the listing alone, which shows the address only, is offered the index.
     found = asked("ev_0100")
     assert found and all("ev_0024" in finding.message for finding in found)
+
+
+def test_data_the_index_reads_no_text_at_is_named() -> None:
+    def note(own: bool, **changes: Any) -> str:
+        row = {
+            "function": "0x401000",
+            "plain_strings": [{"text": t, "at": a} for t, a in (("one", AT), ("two", BEHIND))],
+        }
+        data = {"image_base": "0x400000", "rows": [row]} | changes
+        if own:
+            data["own_functions"] = {"0x401000": 64}
+        entry = LedgerEntry(
+            id="ev_0024", tool="function_index", agent="pipeline", ok=True, output=json.dumps(data)
+        )
+        held = program_map([entry])
+        code = LedgerEntry(id="ev_1", tool="decompile_function", agent="static", ok=True)
+        taken = f"go(&DAT_00{AT[2:]}, &DAT_00409010, &DAT_0040f000, &LAB_00401010, DAT_00409020);"
+        listing = f"void FUN_00401000(void)\n{{\n  {taken}\n}}"
+        return ListingNotes(lambda: held, lambda: []).note(code, listing)
+
+    AT, BEHIND = "0x409000", "0x409800"
+    said = "the index has read no table and no text of two characters or more: 0x409010."
+    assert said in note(True)
+    # Only beside the program's own code, and not where rows were left out of the entry.
+    assert "has read no table" not in note(False)
+    assert "has read no table" not in note(True, left_out={"rows": 3})

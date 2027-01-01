@@ -51,15 +51,15 @@ def _note(notes: ListingNotes, *called: int, line: str = "  x = FUN_{:08x}(p, 8)
 def test_the_note_names_the_function_and_where_it_starts() -> None:
     notes = _notes()
     note = _note(notes, FILLS + 0x139, FILLS + 0x150)
-    assert SAID in note and note.count("lies in") == 2
-    assert "0x402139 lies in lib.fill, which starts at 0x402000; 0x402150 lies in lib.f" in note
+    assert SAID in note and note.count("in lib.fill 0x402000") == 2
+    assert "it lies in: 0x402139 in lib.fill 0x402000; 0x402150 in lib.fill 0x402000." in note
     assert SAID not in _note(notes, FILLS + 0x139)
 
 
 def test_offsets_are_read_as_the_rest_of_the_listing_is() -> None:
     code = LedgerEntry(id="ev_1", tool="decompile_function", agent="static", ok=True)
     note = _notes().note(code, "void FUN_00001000(void)\n{\n  x = FUN_00002139(p, 8);\n}")
-    assert "0x402139 (offset 0x2139) lies in lib.fill, which starts at 0x402000" in note
+    assert "0x402139 (offset 0x2139) in lib.fill 0x402000" in note
 
 
 @pytest.mark.parametrize(

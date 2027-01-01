@@ -160,6 +160,8 @@ _ASKED_CHARS = 80
 _LABEL = re.compile(r"(?<=[_.])(?:0x)?([0-9a-f]{4,16})(?![0-9a-z_])", re.IGNORECASE)
 # The same as a disassembler pads it, which no local variable's offset is.
 _PADDED_LABEL = re.compile(r"(?<=[_.])(?:0x)?([0-9a-f]{8,16})(?![0-9a-z_])", re.IGNORECASE)
+# Data whose address a decompiled listing takes (``&DAT_00409000``).
+_ADDRESS_TAKEN = re.compile(r"&[a-z]{1,16}_(?:0x)?([0-9a-f]{4,16})(?![0-9a-z_])", re.IGNORECASE)
 # An address a memory operand is, no segment before it, and a call's or a jump's target.
 _OPERAND = re.compile(
     r"(?<![:\w])\[[ \t]{0,4}0x([0-9a-f]{4,16})[ \t]{0,4}\]"
@@ -378,12 +380,16 @@ _PARTS = {
     "inside": (
         "Calls that enter a function behind its start, so the result and the arguments this "
         "listing shows for them are the decompiler's making, and the code right before the call "
-        "sets what it works on"
+        "sets what it works on; each with the function it lies in"
     ),
     "number": "Numbers of this listing whose bytes read as text, the lowest byte first",
     "text": "Texts",
     "table": "Tables of texts",
     "function": "Functions",
+    "unread": (
+        "Data this listing takes the address of at which the index has read no table and no text "
+        "of two characters or more"
+    ),
     "handed": "Where the texts of these calls stand",
 }
 _SEVERAL = {
@@ -394,6 +400,7 @@ _SEVERAL = {
     "text": ("the text at", "the texts at"),
     "table": ("the table of texts at", "the tables of texts at"),
     "function": ("the function", "the functions"),
+    "unread": ("the data without a text at", "the data without a text at"),
 }
 
 
@@ -584,14 +591,35 @@ def _inside_facts(
     named = {*addresses, *asked}
 
     def said(start: int) -> str:
-        name = held.name_at(start)
-        where = f"{_function_words(name, False)}, which" if name else "the function that"
-        return f"lies in {where} starts at {hex(start)}"
+        return f"in {_function_words(held.name_at(start), False)} {hex(start)}".replace("  ", " ")
 
     return [
         _Fact("inside", address, lambda s=start: said(s))  # type: ignore[misc]
         for address in addresses
         if address in called and (start := held.lies_in(address, named)) is not None
+    ]
+
+
+def _unread_facts(
+    listing: str, addresses: Iterable[int], held: ProgramMap, offsets: bool
+) -> list[_Fact]:
+    """The data whose address a listing of the program's own code takes and the index reads no
+    text at, among the addresses it states texts at."""
+    stated = [*held.texts, *held.tables]
+    if not stated or held.rows_left_out:
+        return []
+    low, high, base = min(stated), max(stated), held.image_base if offsets else 0
+    taken = {base + int(match.group(1), 16) for match in _ADDRESS_TAKEN.finditer(listing)}
+    named = set(addresses)
+    if not any((one := held.function_at(a)) is not None and one.own for a in named):
+        return []
+    return [
+        _Fact("unread", address, str)
+        for address in addresses
+        if address in taken
+        and low <= address <= high
+        and not (held.text_at(address) or held.table_at(address) or held.text_over(address))
+        and not (held.function_at(address) or held.name_at(address))
     ]
 
 
@@ -867,7 +895,7 @@ def _written(
                     continue
                 room -= len(at) + len(words) + 3 + opening
                 opening = 0
-                said.setdefault(part, []).append(f"{at} {words}")
+                said.setdefault(part, []).append(f"{at} {words}".rstrip())
                 libraries += fact.library
         if not left:
             break
@@ -1962,6 +1990,7 @@ class ListingNotes:
             found += _inside_facts(plain, addresses, asked, held, offsets)
             found += _number_facts(plain)
             found += _facts(plain, addresses, held, asked)
+            found += _unread_facts(plain, addresses, held, offsets)
         questions = _asked_facts(
             plain, asked, {f.address for f in found if f.part == "function"}, held
         )

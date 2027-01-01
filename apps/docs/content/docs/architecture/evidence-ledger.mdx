@@ -474,6 +474,8 @@ the listing names calls the one the place lies in.
 A number is read as text only where its eight bytes are all printable and at least four of
 them differ, or where the stores right behind a shorter one go on with it
 (`agents.number_texts`).
+Beside a listing of the program's own code the line also names the data the listing takes the
+address of and the index has read no text and no table at.
 The calls stand first, those of one callee together and in the order of the code: a
 decompiler writes the texts as many stores into the frame, in an order of its own. Each
 call gives its address and the texts as one line in the order they are handed over
