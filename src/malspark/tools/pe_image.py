@@ -46,7 +46,7 @@ import heapq
 import json
 import struct
 from array import array
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -385,8 +385,9 @@ class Image:
     function_starts: list[int] = field(default_factory=list)
     function_ends: list[int] = field(default_factory=list)
     function_owners: list[int | None] = field(default_factory=list)
-    # The begins of the ranges whose unwind data names a handler, or cannot be read.
-    handled_ranges: frozenset[int] = frozenset()
+    # The begins of those whose unwind data, or that of the entry they continue, names a handler
+    # or cannot be read, or whose chain could not be followed.
+    handled_starts: list[int] = field(default_factory=list)
     # Function starts handed in from another tool's list, for an image with no
     # table of its own; only starts, so the nearest one before an address is
     # what is stated, and said to be.
@@ -506,6 +507,11 @@ class Image:
         if index < 0 or rva >= self.function_ends[index]:
             return None
         return self.function_owners[index]
+
+    def has_handler(self, begin: int, end: int) -> bool:
+        """Whether a range of ``.pdata`` that begins in ``begin`` to ``end`` has a handler."""
+        index = bisect_left(self.handled_starts, begin)
+        return index < len(self.handled_starts) and self.handled_starts[index] < end
 
     def start_before(self, rva: int) -> int | None:
         """The nearest start handed in from elsewhere at or before ``rva``, same section."""
@@ -1055,11 +1061,12 @@ def _read_function_table(image: Image, rva: int, size: int) -> None:
     image.function_ends = [ranges[start][0] for start in starts]
     links: dict[int, tuple[int, int] | None] = {}
     image.function_owners = [_owner(image, start, ranges[start][1], links) for start in starts]
-    image.handled_ranges = frozenset(
+    handled = {start for start in starts if _names_a_handler(image, ranges[start][1])}
+    image.handled_starts = [
         start
         for start, owner in zip(starts, image.function_owners, strict=True)
-        if owner is None or _names_a_handler(image, ranges[start][1])
-    )
+        if owner is None or start in handled or owner in handled
+    ]
 
 
 class _Records(Sequence[tuple[int, int, int, int]]):

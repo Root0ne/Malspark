@@ -35,6 +35,7 @@ import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any
 
+from malspark.analysis.handed_calls import VALUES
 from malspark.extractors.foreign_techniques import IN_THE_TREE, OUTSIDE_THE_TREE
 
 # An event is told from so many characters of it on: a shorter one stands in any text.
@@ -42,8 +43,20 @@ LEAST_TOLD_CHARS = 12
 
 _BACKSLASHES_RE = re.compile(r"\\{2,}")
 _QUOTES_RE = re.compile("\\\\?[\"'`\u2018\u2019\u201c\u201d]")
-# What the index's lines write where the file holds no fixed text.
-_MARK_RE = re.compile(r"<[^<>]*>")
+# What the index's lines write where the file holds no fixed text: words in angle brackets, or
+# the number of a value; and the words a row has of its own for such a value.
+_MARK_RE = re.compile(r"<[^<>]*>|\{\d+\}")
+_OWN_WORDS_RE = re.compile(r"<[^<>]*>")
+# For how many values between two marks of something left out a row may have such words.
+_OWN_WORDS = 16
+_VALUE_RE = re.compile(r"\{\d+\}")
+# Where a row begins to say where values come from, and how the pack counts the calls it lists.
+_VALUES_TOLD_RE = re.compile(r"(?<![^\s,;(.\u2026])(?P<numbers>\{\d+\}(?:, \{\d+\})*): ")
+# What a line says of values where it does not say where they come from.
+_NOT_SAID_RE = re.compile(r"where (?:it comes|they come) from is not said here")
+_MORE_NOT_SAID_RE = re.compile(r" and \d+ more not said here$")
+_CALLS_COUNTED_RE = re.compile(r"(?<!\S)\d+ calls? (?=(?:to|through) )")
+_HANDED_RE = re.compile(r" handed texts: ")
 _WORD_RE = re.compile(r"\w")
 # The mark of something left out.
 _LEFT_OUT_RE = re.compile(r"\.{3,}|\u2026")
@@ -333,33 +346,121 @@ def _named(held: _Record, at: int) -> tuple[str, str, int, bool]:
 
 def tells_a_line(row: str, lines: Iterable[str]) -> bool:
     """Whether ``row`` names the call of one of ``lines`` by its address, the one before the line's
-    backtick, and every part of the row its marks leave stands there whole and in order. Without
-    a text behind that address the row says nothing of what the call is given."""
+    backtick, and every part of the row its marks leave stands there whole and in order. Words
+    of its own in angle brackets may stand for one value the line has by its number. Without
+    a text behind that address the row says nothing of what the call is given.
+
+    The calls of one function may stand together, and below them in lines of its own where its
+    values come from (``listing_notes.lists_told``). A row may tell that of some of them, before the
+    call or behind it, or that a note above said it; each is read beside its value alone, so the
+    words of a helper are none of the call's."""
     said = _plain(row)
-    parts = [part.strip(" ,;") for part in _LEFT_OUT_RE.split(said)]
-    parts = [part for part in parts if part]
+    parts = _parts_of(said)
     if sum(map(len, parts)) < LEAST_TOLD_CHARS:
         return False
-    for line in lines:
-        call = line.partition(" `")[0].rpartition(" ")[2]
-        given = _MARK_RE.sub("", said.rpartition(call)[2]) if call in said else ""
-        if _WORD_RE.search(given) and _in_order(parts, _plain(line)):
-            return True
+    for block in lines:
+        calls, head, values = block.partition(f"\n{VALUES.capitalize()} in ")
+        below = [_plain(one) for one in f"{head}{values}".split("\n")[1:]]
+        for line in calls.split("\n"):
+            call = line.partition(" `")[0].rpartition(" ")[2]
+            if call not in said:
+                continue
+            told = _plain(line)
+            if _gives(said, call) and _in_order(parts, told):
+                return True
+            if below and _told_apart(said, call, told, below):
+                return True
     return False
+
+
+def _parts_of(said: str) -> list[str]:
+    parts = (part.strip(" ,;") for part in _LEFT_OUT_RE.split(said))
+    return [part for part in parts if part]
+
+
+def _gives(said: str, call: str) -> bool:
+    """Whether a text stands behind the address of ``call``."""
+    return bool(_WORD_RE.search(_MARK_RE.sub("", said.rpartition(call)[2])))
+
+
+def _told_apart(row: str, call: str, told: str, values: list[str]) -> bool:
+    """Whether ``row`` tells the call ``told`` and, apart from it, where ``values`` of it come
+    from: their head first, then a line for each."""
+    row = _HANDED_RE.sub(": ", _CALLS_COUNTED_RE.sub("", row))
+    head = values[0]
+    # Where the line of the call may begin in the row: its function, what it goes to, itself.
+    to = told.partition(f" {call} ")[0]
+    function, _mark, callee = to.partition(": ")
+    begins = [one for one in (to, function, callee, call) if one]
+    above = f"said above for {function.rpartition(' ')[2]}"
+    marks = "|".join(re.escape(one) for one in (VALUES, *begins))
+    found = list(re.finditer(rf"{_VALUES_TOLD_RE.pattern}|(?<!\w)(?:{marks})(?!\w)", row))
+    places = [0, *(one.start() for one in found), len(row)]
+    of_call = [row[: places[1]]]
+    for one, end in zip(found, places[2:], strict=True):
+        part = row[one.start() : end].strip(" ,;.")
+        if one["numbers"]:
+            origin = row[one.end() : end].strip(" ,;.")
+            if not _value_told(one["numbers"], origin, values, above):
+                return False
+        elif one[0] == VALUES:
+            # The pack's line has the function's address before it, a note has it in the head.
+            said = part.removeprefix(VALUES).strip(": ")
+            if said and part != head and not _NOT_SAID_RE.fullmatch(said):
+                return False
+        else:
+            of_call.append(part)
+    of_call = [part for one in of_call for part in _parts_of(one)]
+    given = " ".join(of_call)
+    return call in given and _gives(given, call) and _in_order(of_call, told)
+
+
+def _value_told(numbers: str, origin: str, values: Iterable[str], above: str) -> bool:
+    """Whether each of ``numbers`` has a line of ``values`` that holds ``origin``, or any where that
+    only says that the origin stands ``above``, or not here."""
+    origin = _MORE_NOT_SAID_RE.sub("", origin)
+    elsewhere = origin == above or _NOT_SAID_RE.fullmatch(origin) is not None
+    parts = _parts_of(origin.removeprefix("each ") if "," in numbers else origin)
+    for number in numbers.split(", "):
+        lines = [one for one in values if number in one.partition(": ")[0].split(", ")]
+        if elsewhere and lines:
+            continue
+        if not any(_in_order(parts, one.partition(": ")[2]) for one in lines):
+            return False
+    return bool(parts)
 
 
 def _in_order(parts: Iterable[str], line: str) -> bool:
     at = 0
     for part in parts:
-        while (at := line.find(part, at)) >= 0:
-            around = line[at - 1 : at] + line[at + len(part) : at + len(part) + 1]
-            if not around.strip(" ,;()"):
-                break
-            at += 1
-        if at < 0:
+        # As the line has it, else with a value of the line at each of the row's own words.
+        end = _stands_from(line, [part], at)
+        texts = _OWN_WORDS_RE.split(part) if end < 0 else []
+        if 1 < len(texts) <= _OWN_WORDS + 1:
+            end = _stands_from(line, texts, at)
+        if end < 0:
             return False
-        at += len(part)
+        at = end
     return True
+
+
+def _stands_from(line: str, texts: list[str], at: int) -> int:
+    """Where ``texts`` end in ``line`` from ``at`` on, whole, with one value between each two;
+    below zero where they do not stand there. A value's brace bounds a text as a space does."""
+    while (at := line.find(texts[0], at)) >= 0:
+        end = at + len(texts[0])
+        for text in texts[1:]:
+            value = _VALUE_RE.match(line, end)
+            if value is None or not line.startswith(text, value.end()):
+                break
+            end = value.end() + len(text)
+        else:
+            if not (line[at - 1 : at] + line[end : end + 1]).strip(" ,;(){}"):
+                return end
+        if at == len(line):
+            break
+        at += 1
+    return -1
 
 
 def tells_a_record(row: str, records: Iterable[tuple[Mapping[str, Any], Collection[str]]]) -> bool:

@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from malspark.analysis.handed_calls import handed_words
-from malspark.analysis.program_map import _lists
+from malspark.analysis.handed_calls import CallWords
+from malspark.analysis.program_map import ProgramMap, _lists
 from malspark.tools import artefact_index
 from tests.linear_cost import assert_scales
 
@@ -42,6 +42,8 @@ from .test_a_function_hands_a_list_of_texts_to_a_call import (
     _writable_image,
 )
 from .test_the_function_index_reads_counted_texts_and_tables import (
+    BASE,
+    CODE,
     Emit,
     _count,
     _lea,
@@ -152,7 +154,8 @@ class TestATextTheProgramMayWrite:
         (one,) = _lists({"text_lists": [json.loads(json.dumps(cell))]}, 0x1000)
         assert one.texts == {"first part", "second part"}
         held = "<as the file holds it, the program may change it>"
-        assert handed_words(one) == f'`"first part" {held} "second part" {held}`'
+        said = CallWords([one], ProgramMap()).words(one)
+        assert said == f'`"first part" {held} "second part" {held}`'
 
 
 class TestAListAnEntryMayEnd:
@@ -170,7 +173,8 @@ class TestAListAnEntryMayEnd:
         )
         assert (cell["items"], cell["ends_at_null"]) == (["first part", None], True)
         (one,) = _lists({"text_lists": [cell]}, 0x1000)
-        assert handed_words(one) == '`"first part" <set at run time, or the end of the list>`'
+        said = CallWords([one], ProgramMap()).words(one)
+        assert said == '`"first part" {1} <or the end of the list>`'
 
     def test_a_list_of_texts_alone_and_one_with_its_number_say_nothing(self) -> None:
         ((one,), _unsure) = _read(TestATextTheProgramMayWrite.BODY, data=ENDED)
@@ -186,7 +190,10 @@ class TestAListAnEntryMayEnd:
         body += [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x38)]
         body += [_slot(RCX, 0x30), _count(RDX, 2), _call()]
         stated, _unsure = _read(body, data=ENDED)
-        assert stated[-1]["items"] == [{"made_from": ["first part", None]}, "program"]
+        # The second entry is in both lists: the same value, and no more is known of it.
+        made = {"made_by": hex(BASE + CODE), "made_from": ["first part", {"value": 1}]}
+        assert stated[0]["items"][:2] == ["first part", {"value": 1}]
+        assert stated[-1]["items"] == [made, "program"]
 
 
 @pytest.mark.parametrize(
@@ -309,8 +316,12 @@ class TestAStructureSetInParts:
         texts = [*_pointers_at([E_FIRST, E_SECOND], 0x28), _slot(RCX, 0x28), _call()]
         name = [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x50), _slot(RCX, 0x48)]
         body = [*texts, _store(RAX, 0x48), *name, _count(RDX, 2), _call()]
-        assert _pair(pair=body) == ([[{"made_from": STATED}, "program"]], 1)
-        assert _pair(_store(9, 0x40), BRANCH, pair=body) == ([[None, "program"]], 1)
+        made = {"made_by": hex(BASE + CODE), "made_from": STATED}
+        assert _pair(pair=body) == ([[made, "program"]], 1)
+        assert _pair(_store(9, 0x40), BRANCH, pair=body) == (
+            [[{"made_by": made["made_by"]}, "program"]],
+            1,
+        )
 
 
 class TestARegisterPushedBehindTheNull:

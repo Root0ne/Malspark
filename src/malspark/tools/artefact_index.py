@@ -137,6 +137,7 @@ from __future__ import annotations
 import re
 from array import array
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -560,6 +561,8 @@ class _Reader:
         self.attributing = False
         # The places a branch either walk read leads to, as the marks place them.
         self.led_to = _Marks()
+        # How many branches the second walk read lead to each place, up to 255.
+        self.branches = _Marks()
         # Which instruction starts a walk has decoded, by their place in the marks.
         self.read = _Marks(self.shared)
         self.graph.sections = self.sections
@@ -653,7 +656,6 @@ class _Reader:
             if self.table is None
             else dict(zip(self.table.starts, self.table.names, strict=True))
         )
-        handled = self.image.handled_ranges
         routines = {
             start: Routine(
                 start,
@@ -662,7 +664,7 @@ class _Reader:
                 tuple(self.ranges_of.get(start, ())),
                 function.returns,
                 function.undecoded or function.shared,
-                any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                any(self.image.has_handler(*reach) for reach in self.ranges_of.get(start, ())),
                 function.unnamed_calls > 0 or bool(function.slot_calls),
                 function.data_refs,
                 names.get(start, ""),
@@ -695,7 +697,9 @@ class _Reader:
 
         # Linear in the code, but a file may hold any amount of it.
         room = LISTS_CODE_READ
-        reader = ArgumentLists(self.image, self._is_led_to, self._section, self._called, pops)
+        reader = ArgumentLists(
+            self.image, self._is_led_to, self._section, self._called, pops, self._branches_to
+        )
         for function in self.graph.functions.values():
             if function.takes_frame and function.data_refs and not function.shared:
                 spans = [(begin, end) for begin, end in function.spans]
@@ -711,6 +715,11 @@ class _Reader:
         """Whether a branch of the program leads to ``rva``."""
         found = self._section(rva)
         return found is not None and bool(self.led_to[self.placed[found[0]] + rva - found[0]])
+
+    def _branches_to(self, rva: int) -> int:
+        """How many branches of the program lead to ``rva``, a call being none."""
+        found = self._section(rva)
+        return 0 if found is None else self.branches[self.placed[found[0]] + rva - found[0]]
 
     def _called(self, rva: int, ins: Instruction) -> tuple[str, int | str] | None:
         """What the call at ``rva`` names, as a row does: an import, a function's start, a slot."""
@@ -851,7 +860,10 @@ class _Reader:
             place = rva + ins.length + ins.target[1]
             found = self._section(place)
             if found is not None:
-                self.led_to[self.placed[found[0]] + place - found[0]] = 1
+                mark = self.placed[found[0]] + place - found[0]
+                self.led_to[mark] = 1
+                if self.attributing:
+                    self.branches[mark] = min(self.branches[mark] + 1, 255)
         if ins.kind == "call":
             callee = self._callee(rva, ins)
             if callee is not None and callee[0] == "function":
@@ -2475,7 +2487,9 @@ def _answer(
                 reached += theirs
         listed = sorted(cells.values(), key=lambda c: (_KIND_ORDER[c.kind], c.value))
         tables = [_table(t, base) for t in rows.tables.get(start, ())]
-        lists = [_list(one, kept, base, rows.slots) for one, kept in rows.lists.get(start, ())]
+        handed = rows.lists.get(start, ())
+        values = _Values([one for one, kept in handed if kept], base, rows.slots)
+        lists = [_list(one, kept, values) for one, kept in handed]
         row: dict[str, Any] = {
             "function": va(start),
             "offset": hex(start),
@@ -2580,50 +2594,117 @@ def _table(table: TextArray, base: int) -> dict[str, Any]:
     return out
 
 
-def _list(
-    one: TextList, kept: bool, base: int, slots: Mapping[int, tuple[str, int]]
-) -> dict[str, Any]:
-    """A list a function hands to a call; ``slots`` names the slots the hash resolution fills.
+def _callee_of(
+    callee: tuple[str, int | str] | None, base: int, slots: Mapping[int, tuple[str, int]]
+) -> str:
+    """What a call names, by its address or its import; empty for a slot that has no name."""
+    if callee is None:
+        return ""
+    kind, value = callee
+    if not isinstance(value, int):
+        return _short_import(value)
+    return hex(base + value) if kind != "slot" else slots[value][0] if value in slots else ""
 
-    ``kept``: whether its texts are written; else it is stated with its entries alone.
+
+class _Values:
+    """Writes what the lists of one function hold; ``slots`` names the slots the hash
+    resolution fills.
+
+    A value no text went into, or one of several, has a number where the lists hold more than
+    one or one twice: the same number is the same value, and where it comes from is
+    written where it first stands.
     """
-    out: dict[str, Any] = {"at": hex(base + one.call)}
-    if one.to_null:
-        out["ends_at_null"] = True
-    if one.callee is not None:
-        kind, value = one.callee
-        if kind == "slot" and isinstance(value, int):
-            out["slot"] = hex(base + value)
-            if value in slots:
-                out["callee"] = slots[value][0]
-        else:
-            out["callee"] = hex(base + value) if isinstance(value, int) else _short_import(value)
-    shortened = 0
 
-    def written(entries: Sequence[str | Made | None]) -> list[Any]:
-        nonlocal shortened
+    def __init__(
+        self, lists: Sequence[TextList], base: int, slots: Mapping[int, tuple[str, int]]
+    ) -> None:
+        self.base = base
+        self.slots = slots
+        self.shortened = 0
+        # By the number of a value written, whether what it was made from was.
+        self.written: dict[int | None, bool] = {}
+        found: list[Made] = []
+        for one in lists:
+            for entries in (one.before, one.entries):
+                self._gather(entries, found)
+        times = Counter(one.key for one in found)
+        # One of which nothing else is known has a number only where it stands again.
+        keys = [one.key for one in found if times[one.key] > 1 or self._is_told(one)]
+        numbered = dict.fromkeys(keys) if len(keys) > 1 else {}
+        self.numbers = {key: number for number, key in enumerate(numbered, start=1)}
+
+    def _gather(self, entries: Sequence[str | Made | None], found: list[Made]) -> None:
+        for entry in entries[:TABLE_TEXTS_KEPT]:
+            if isinstance(entry, Made):
+                if self._is_numbered(entry):
+                    found.append(entry)
+                self._gather(entry.given, found)
+
+    @staticmethod
+    def _is_numbered(one: Made) -> bool:
+        return one.chosen or not one
+
+    def _is_told(self, one: Made) -> bool:
+        by = _callee_of(one.by, self.base, self.slots)
+        return bool(by or one.given or one.handed_in) or one.read_from is not None
+
+    def entries(self, entries: Sequence[str | Made | None]) -> list[Any]:
         said: list[Any] = []
         for entry in entries[:TABLE_TEXTS_KEPT]:
             if isinstance(entry, Made):
-                said.append({"made_from": written(entry.given)})
-                if len(entry.given) > TABLE_TEXTS_KEPT:
-                    said[-1]["left_out"] = len(entry.given) - TABLE_TEXTS_KEPT
+                said.append(self._made(entry) or None)
             else:
-                shortened += entry is not None and len(entry) > TABLE_TEXT_CHARS
+                self.shortened += entry is not None and len(entry) > TABLE_TEXT_CHARS
                 said.append(entry if entry is None else entry[:TABLE_TEXT_CHARS])
                 if isinstance(entry, FileText):
                     said[-1] = {"text": said[-1], "section_writable": True}
         return said
 
-    out["before"] = written(one.before) if kept else []
+    def _made(self, entry: Made) -> dict[str, Any]:
+        number = self.numbers.get(entry.key) if self._is_numbered(entry) else None
+        out: dict[str, Any] = {} if number is None else {"value": number}
+        # One first written as deep as values are followed stood without what it was made from.
+        if number in self.written and (self.written[number] or not entry.given):
+            return out
+        if by := _callee_of(entry.by, self.base, self.slots):
+            out["made_by"] = by
+        if entry.handed_in:
+            out["handed_in"] = entry.handed_in
+        if entry.read_from is not None and (held := self._made(entry.read_from)):
+            out["read_from"] = held
+        if entry.given:
+            out["one_of" if entry.chosen else "made_from"] = self.entries(entry.given)
+            if len(entry.given) > TABLE_TEXTS_KEPT:
+                out["left_out"] = len(entry.given) - TABLE_TEXTS_KEPT
+        if number is not None:
+            self.written[number] = bool(entry.given)
+        return out
+
+
+def _list(one: TextList, kept: bool, values: _Values) -> dict[str, Any]:
+    """A list a function hands to a call; ``values`` writes those of its function.
+
+    ``kept``: whether its texts are written; else it is stated with its entries alone.
+    """
+    out: dict[str, Any] = {"at": hex(values.base + one.call)}
+    if one.to_null:
+        out["ends_at_null"] = True
+    if one.callee is not None:
+        kind, value = one.callee
+        if kind == "slot" and isinstance(value, int):
+            out["slot"] = hex(values.base + value)
+        if callee := _callee_of(one.callee, values.base, values.slots):
+            out["callee"] = callee
+    values.shortened = 0
+    out["before"] = values.entries(one.before) if kept else []
     if len(out["before"]) < len(one.before):
         out["before_left_out"] = len(one.before) - len(out["before"])
     out["entries"] = len(one.entries)
-    out["items"] = written(one.entries) if kept else []
+    out["items"] = values.entries(one.entries) if kept else []
     if len(out["items"]) < len(one.entries):
         out["items_left_out"] = len(one.entries) - len(out["items"])
-    if shortened:
-        out["texts_shortened"] = shortened
+    if values.shortened:
+        out["texts_shortened"] = values.shortened
     out["sources"] = [SELF]
     return out
 

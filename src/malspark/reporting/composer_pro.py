@@ -473,6 +473,10 @@ _PROCESS_WORDS = re.compile(
     r"|(?:the|this) earlier analys[ie]s(?!\s+(?:by|from)\b))\b",
     re.IGNORECASE,
 )
+# The number a note beside the code gives a value set at run time ("{1}"), where it stands for
+# the value in a sentence, not in a quoted text or as a count behind a pattern ("[a-z]{3}").
+_VALUE_NUMBER = re.compile(r"(?<![\w\])}.$%+*])\{[1-9]\d{0,3}\}")
+_QUOTED_TEXT = re.compile(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201c\u201d]*\u201d")
 # An agent's name is a process word where it is an identifier ("static_r2"):
 # a name that is also an English word ("dynamic") is not told from one.
 _DISTINCT_NAME = re.compile(r"[_\d]")
@@ -546,7 +550,8 @@ def _found_in(text: str, pattern: re.Pattern[str]) -> list[tuple[str, list[str]]
 def style_violations(
     payload: Any, names: Sequence[str] = (), evidence: str = ""
 ) -> list[Violation]:
-    """The prose of an answer that writes a confidence as a number or names how it was made.
+    """The prose of an answer that writes a confidence as a number or names how it was made, a
+    note's number for a value too.
 
     One finding per field and kind, naming every sentence; each sentence is
     marked where it stands if it stays (``validation.MARKED_IN_PLACE``).
@@ -583,11 +588,13 @@ def style_violations(
                 )
             )
         shown = evidence.lower()
-        words = [
-            (sentence, kept)
-            for sentence, found in _found_in(text, process)
-            if (kept := [f for f in found if f.lower() not in shown])
-        ]
+        words = []
+        for sentence in sentences(text):
+            found = [one.strip() for one in process.findall(sentence)]
+            kept = [one for one in found if one.lower() not in shown]
+            kept += _VALUE_NUMBER.findall(_QUOTED_TEXT.sub(" ", sentence))
+            if kept:
+                words.append((sentence, list(dict.fromkeys(kept))))
         if words:
             said = ", ".join(dict.fromkeys(f for _s, found in words for f in found))
             out.append(
@@ -598,7 +605,7 @@ def style_violations(
                         f"({safe_finding_value(said)}). State the finding itself, in the "
                         "sample's terms: no ledger, judge, mediator, producer, "
                         "model, agent or tool call, and no analyst's name, claim number or "
-                        "earlier analysis."
+                        "earlier analysis. For a number in braces say what that value is."
                     ),
                     path=path,
                     quoted=tuple(s for s, _f in words),

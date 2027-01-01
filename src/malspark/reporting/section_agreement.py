@@ -1472,7 +1472,7 @@ def _command_passages(
                 cites=_ids(command.cites),
                 value="" if command.parameter else command.value,
                 names=(command.value,),
-                qualifier=command.text,
+                qualifier=command.qualifier,
             )
 
 

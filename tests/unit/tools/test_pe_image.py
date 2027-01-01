@@ -49,6 +49,18 @@ class TestAChainedFragment:
         assert parsed.function_at(TEXT_RVA + 0x310) is None
 
 
+def test_a_range_has_the_handler_of_the_function_it_belongs_to() -> None:
+    image = SyntheticPE()
+    plain = image.put("rdata", 0x100, _unwind(0))
+    handled = image.put("rdata", 0x110, _unwind(0x1 << 3))
+    fragment = image.put("rdata", 0x120, _unwind(CHAININFO, (TEXT_RVA, TEXT_RVA + 0x80, handled)))
+    places = [(0x0, handled), (0x100, plain), (0x200, fragment)]
+    image.functions = [(TEXT_RVA + at, TEXT_RVA + at + 0x80, unwind) for at, unwind in places]
+    parsed = pe_image.parse(image.build())
+    said = [parsed.has_handler(TEXT_RVA + at, TEXT_RVA + at + 0x80) for at, _unwind in places]
+    assert said == [True, False, True]
+
+
 class TestAnImageWithoutATable:
     def test_takes_capa_s_function_starts_as_starts_never_as_containment(self) -> None:
         image = SyntheticPE(is64=False, image_base=0x400000)

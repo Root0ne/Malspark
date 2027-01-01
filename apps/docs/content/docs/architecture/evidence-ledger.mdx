@@ -484,22 +484,39 @@ Beside a listing of the program's own code the line also names the data the list
 address of and the index has read no text and no table at.
 The calls stand first, those of one callee together and in the order of the code: a
 decompiler writes the texts as many stores into the frame, in an order of its own. Each
-call gives its address and the texts as one line in the order they are handed over
+call gives its address and the texts on a line of its own, in the order they are handed over
 (`analysis.handed_calls`), the form the pack's index lines and the check of a quoted row
 use too: a text of one plain word as it is, any other in quotation marks. What the file
-does not fix stands as `<set at run time>`, and a result of another call as
-`<set at run time from …>` with what that call was given; what these marks are is said
+does not fix stands at its place as a number in braces (`tool /on:{1} "a name" {2}`). The
+same number in one function is the same value; two numbers are two places that set one,
+equal or not. Before the calls of a function each number in them has a line that says where
+its value comes from: what a call gives back, with what was called (its name, and once a
+function up to three imports it calls and up to two short texts of its own) and what that
+call was given; an argument of the function; memory that another value leads to; one of a
+few that the path taken decides; or that it was not read. A value is not said again in a
+conversation that has it: the note says that it stands above, and for which function. A
+value the index numbers keeps that number, and the others are numbered above those. The
+number is the note's: a reader is told to say what the value is, and a section of the report
+that writes the number outside a quoted text is asked about it with the rest of its style.
+Texts are joined with a value beside them only where its maker is a routine that the
+file's own function table names and its language documents to join its texts in order (Go's
+`runtime.concatstring2` to `5` and `runtime.concatstrings`), and where each text it joins is
+accounted for; `runtime.convTstring` gives its text back. Any other maker's result is a
+number. A `{1}` that a text itself holds is written `\x7b1}`. What the numbers are is said
 once a conversation. A text that stands in such a call is given again with its address at
 the end, in 32 characters. A list is said beside a listing that names its function or its
 call, names or shows every text that is an entry of it, and names what is called where it
 names any function called there. Where an answer names the call and not every text, as one
 page of a long listing does, the note says so with the index row that states the list whole.
 A list is said once a conversation, also where
-each of its texts was said before, since their order was not. The calls of each function
+each of its texts was said before, since their order was not. Where a row of such a call is
+quoted, the call is looked for in the call alone and each value told with it in that value's
+own line, in either order. The calls of each function
 listed have 6,000 characters beside the rest of the line, all of them together 24,000,
-6,000 or none, as the conversation has room. Where those of one function do not fit whole
-their texts are cut to 200 characters; what still does not fit is left out from the last
-call on and named by address.
+6,000 or none, as the conversation has room, where their values come from included. Where
+those of one function do not fit whole their texts are cut to 200 characters; what still
+does not fit is left out from the last call on and named by address, and no call stands
+without its values.
 Beside any answer, an empty or a failed one too, the same line says what the
 index states of the address the call asked about and the answer does not show:
 the text that address lies in and the functions that refer to it, since a search

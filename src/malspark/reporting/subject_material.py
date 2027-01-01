@@ -51,11 +51,14 @@ from malspark.analysis.detonation_reads import later_detonation_name
 from malspark.analysis.detonation_record import OWN
 from malspark.analysis.handed_calls import (
     MADE_SAID,
-    MARK,
+    CallWords,
+    Numbers,
     by_callee,
-    call_said,
     callee_said,
     texts_handed,
+)
+from malspark.analysis.handed_calls import (
+    VALUES as VALUES_SET,
 )
 from malspark.analysis.program_map import INDEX_KIND, ProgramMap, index_rows, program_map
 from malspark.core.undeclared_tools import entry_lists_any_code, function_address
@@ -125,6 +128,8 @@ _LEFT_NAMED = 4
 # How many values of one act of a signature, and how many files of a folder, are written out;
 # from how many files on a machine's are told by folder.
 _VALUES, _VALUE_CHARS = 4, 256
+# A line of a note on where values set at run time come from: their numbers, and where from.
+_ORIGIN_RE = re.compile(r"(?m)^(\{\d+\}(?:, \{\d+\})*): (.*)$")
 _FILES_EACH, _FOLDER_FILES, _FOLDER_DEPTH, _ENDINGS = 30, 2, 5, 12
 
 
@@ -368,28 +373,19 @@ class SubjectSource:
         """What the function index states of a function, a fact a line, the most telling first.
 
         ``beside`` is the note on its listing: what stands there is not said again. ``chars``
-        bounds a text, and then no text says where it stands.
+        bounds a text, and then no text says where it stands and the calls come first.
         """
         index, row = self.index, self._rows.get(at, {})
         function = index.functions.get(at)
 
-        def quoted(text: str) -> str:
-            return sample_text(text) if chars is None else bounded_text(text, chars)
+        def quoted(text: str, numbers: Numbers = ()) -> str:
+            return sample_text(text) if chars is None else bounded_text(text, chars, numbers)
 
         size = f", {function.size:,} bytes" if function is not None and function.size else ""
         own = ", the program's own code" if self._own(at) else ""
         lines = [f"Function {self._named(at)}{size}{own}"]
         lists = index.lists_of.get(at, ())
-        for of_one in by_callee(lists):
-            first = of_one[0]
-            name = first.name or (
-                "" if first.through or first.callee is None else index.name_at(first.callee)
-            )
-            said = [call_said(one, lambda t: quoted(t).replace("`", "\\x60")) for one in of_one]
-            if said := [one for one in said if one not in beside]:
-                lines.append(
-                    f"Hands texts {callee_said(first, name, plain_name)}: {'; '.join(said)}"
-                )
+        lines += self._calls_said(at, beside, quoted, values_first=chars is None)
         handed = set(texts_handed(lists))
         texts = function.texts if function is not None else ()
         if chars is not None:
@@ -441,6 +437,43 @@ class SubjectSource:
             lines.append(f"Rules that matched in it: {', '.join(rules)}")
         return lines
 
+    def _calls_said(
+        self, at: int, beside: str, quoted: Callable[[str, Numbers], str], *, values_first: bool
+    ) -> list[str]:
+        """The calls that are handed texts, a callee a line, and a line on where the values set
+        at run time in them come from; neither where the note ``beside`` has it."""
+
+        def of_call(text: str, numbers: Numbers = ()) -> str:
+            return quoted(text, numbers).replace("`", "\\x60")
+
+        words, calls, told = CallWords.of(self.index, at), [], []
+        for of_one in by_callee(self.index.lists_of.get(at, ())):
+            first = of_one[0]
+            name = first.name or (
+                "" if first.through or first.callee is None else self.index.name_at(first.callee)
+            )
+            said = {one: words.said(one, of_call) for one in of_one}
+            if left := [one for one in of_one if said[one] not in beside]:
+                told += left
+                to = callee_said(first, name, plain_name)
+                calls.append(f"Hands texts {to}: {'; '.join(said[one] for one in left)}")
+        numbers = words.numbers(told)
+        noted = {
+            f"{number}: {line[2]}"
+            for line in _ORIGIN_RE.finditer(beside)
+            for number in line[1].split(", ")
+        }
+        there = {
+            number
+            for number in numbers
+            for texts in (True, False)
+            if noted.issuperset(words.lines([number], of_call, texts=texts))
+        }
+        # What a maker calls and holds stands with the functions this one calls.
+        origins = words.values(numbers, of_call, told=there, texts=False)
+        values = [f"{VALUES_SET.capitalize()}: {origins}"] if origins else []
+        return [*values, *calls] if values_first else [*calls, *values]
+
     def _notes(self, at: int, pieces: Sequence[ListedText], stated: bool) -> list[str]:
         """What stands beside each of a function's listings for an analyst, asked for again.
 
@@ -460,7 +493,7 @@ class SubjectSource:
                 update={"args": {"address": hex(at)}, "output": piece.text, "structured": None}
             )
             note = notes.note(alone, piece.text, MAX_NOTE_CHARS, lists=LISTS_SIZES[0], apart=apart)
-            said.append(note.replace(f" {MADE_SAID}.", ""))
+            said.append(note.replace(f"{MADE_SAID}. ", "").replace(f"\n{MADE_SAID}.", ""))
         return said
 
     def _names(self, functions: Sequence[int], most: int) -> str:
@@ -1046,7 +1079,7 @@ class SubjectSource:
                 beside = self._parts([*answers], room, kept)
         left = tuple(at for at in chosen if at not in units)
         code = list(units.values())
-        if any(MARK in text for text in code):
+        if any(VALUES_SET.capitalize() in text for text in code):
             code.insert(0, f"{MADE_SAID}.")
         if any(at in self.index.functions or at in self.index.names for at in units):
             code.insert(0, index_said)

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from typing import Any
 
 import pytest
@@ -249,7 +250,52 @@ class TestNothingUntrueIsSaid:
         made = ("schtasks", ["/Create", "/TN", TASK, "/TR", script])
         entries = [_index(made), _run("sample.exe")]
         assert STORE not in pack_line(entries)
-        assert "%s -AllowedFolder …`" in command_facts(entries)[0].text
+        said = command_facts(entries)[0].text
+        assert f"/TN {TASK} /TR {{1}}`" in said
+        assert said.endswith(
+            "; each number in braces is a value set at run time in example.spread (0x401000) (in "
+            "your own text say what it is, never its number): "
+            "{1}: what a call "
+            "gives back"
+        )
+
+    def test_no_number_of_a_shortened_command_is_left_unsaid(self) -> None:
+        """One is cut in two nowhere, and each that stands in the command is said, no other."""
+        made = {"made_by": "GetThing", "made_from": ["a `b`", {"made_by": "GetOther"}]}
+        for size in range(40, 60):
+            items = ["/Create", "/TN", TASK, "/TR", "x" * size, made, made, "/SC", "ONCE"]
+            (fact,) = command_facts([_index(("schtasks", items)), _run("sample.exe")])
+            command, said = fact.text.split("`")[1], fact.text.rpartition("its number): ")[2]
+            shown = re.findall(r"\{\d+\}", command)
+            assert "{" not in re.sub(r"\{\d+\}", "", command)
+            assert shown == re.findall(r"\{\d+\}", said if shown else "")
+            assert "\\x60" not in fact.text and "GetOther" not in fact.text
+
+    def test_many_values_of_a_command_are_counted_where_they_are_not_said(self) -> None:
+        items = ["/Create", "/TN", TASK, "/TR", *[{"made_by": "GetThing"}] * 8]
+        (fact,) = command_facts([_index(("schtasks", items)), _run("sample.exe")])
+        assert "{1}, {2}, {3}, {4}, {5}, {6}: each what GetThing gives back; where 2 more of these "
+        assert fact.text.endswith("; where 2 more of these numbers come from is not said here")
+
+    def test_what_the_report_may_say_has_no_number_and_no_origin(self) -> None:
+        entries = [_index(*LISTS), _run("sample.exe")]
+        facts = command_facts(entries)
+        service = next(one for one in facts if one.value == SERVICE)
+        assert "{1}" in service.text and "gives back" in service.text
+        assert service.qualifier.startswith(
+            f"the program's own code holds the command `sc … create {SERVICE} …` "
+        )
+        assert all("{" not in one.qualifier for one in facts)
+        assert all("gives back" not in one.qualifier for one in facts)
+        report = _report(f"The service {SERVICE} was not established.")
+        (asked,) = [p for p in passages_of(report, entries=entries) if p.id.startswith("command.")]
+        assert (asked.text, asked.qualifier) == (service.text, service.qualifier)
+
+    def test_what_the_report_may_say_has_no_text_a_maker_was_given(self) -> None:
+        made = {"made_by": "GetThing", "made_from": ["%s %s", "zz key", None]}
+        items = ["/Create", "/TN", TASK, "/TR", made, "/ST", {"made_by": "GetOther"}]
+        (fact,) = command_facts([_index(("schtasks", items)), _run("sample.exe")])
+        assert f"`schtasks /Create /TN {TASK} /TR … /ST …`" in fact.qualifier
 
     def test_a_key_s_default_value_has_no_name_to_ask_for(self) -> None:
         key = "HKEY_CURRENT_USER\\Software\\Example7731\\command"
@@ -298,7 +344,12 @@ class TestTheJudgeIsShownTheCommand:
 
     def test_it_stands_beside_the_claim_and_a_copy_of_it_is_found(self) -> None:
         question, text, texts = self._asked(f"example.spread holds sc, create and {SERVICE}.")
-        assert f'`sc \\\\… create {SERVICE} binPath="…`' in question.own_commands[0]
+        assert f"`sc {{1}} create {SERVICE} {{2}}`" in question.own_commands[0]
+        assert question.own_commands[0].endswith(
+            "; each number in braces is a value set at run time in that function (in your own text "
+            "say what it is, never its number): "
+            "{1}, {2}: each what a call gives back"
+        )
         assert question.own_commands[0] in text
         assert "on a host the command names" in question.own_commands[0]
         rows = ActRows([_index(*LISTS)], texts)

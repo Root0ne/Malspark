@@ -18,7 +18,12 @@ from typing import Any
 import pytest
 
 from malspark.pipeline import index_lines
-from malspark.pipeline.index_lines import OWN_LINE_CHARS, ROW_TEXT_CHARS, SERVES_IT_WHOLE
+from malspark.pipeline.index_lines import (
+    OWN_LINE_CHARS,
+    ROW_TEXT_CHARS,
+    SERVES_IT_WHOLE,
+    bounded_text,
+)
 from malspark.pipeline.index_shown import index_read, index_shown
 from malspark.pipeline.run_state import index_sentence, render_run_state
 from malspark.pipeline.triage_pack import (
@@ -380,14 +385,61 @@ class TestTheProgramsOwnFunctionsStandFirst:
         index.structured["function_names"]["0x409000"] = "lib.start"
         head, line = render_pack([index], 0).split("\n")[:2]
         assert (
-            '): 1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
-            '<set at run time>`; 1 plain string in none of these calls: "apart"; called by 0'
+            "): values set at run time: {1}: where it comes from was not read; "
+            '1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
+            '{1}`; 1 plain string in none of these calls: "apart"; called by 0'
         ) in line
-        # What the mark is stands in the head, and only where a line holds one.
-        assert head.count("where <set at run time> or ? stands, the index has read") == 1
+        # What the number is stands in the head, and only where a line holds one.
+        assert head.count("a {1} or {2} in a call is a value set at run time") == 1
         own["text_lists"] = [run | {"items": ["/in", "the first"], "entries": 2}]
         head, line = render_pack([_with_own({0x7000: own})], 0).split("\n")[:2]
         assert "set at run time" not in head + line and '`tool /in "the first"`' in line
+
+    def test_a_row_that_shows_some_of_its_calls_says_their_values_alone(self) -> None:
+        calls = [
+            {"at": hex(BASE + 0x1010 + i), "callee": "0x409000", "entries": 2}
+            | {"items": [f"text {i}", {"value": i + 1, "made_by": f"GetThing{i}"}]}
+            for i in range(8)
+        ]
+        index = _with_own({0x7000: {}})
+        index.structured["rows"].append({"function": "0x401800", "text_lists": calls})
+        line = next(x for x in render_pack([index], 0).split("\n") if x.startswith("- 0x401800"))
+        assert "GetThing4 gives back" in line and "GetThing5" not in line
+        assert "and 3 more" in line and "not said here" not in line
+        calls[0]["items"] += [{"made_by": f"GetOther{n}"} for n in range(20)]
+        line = next(x for x in render_pack([index], 0).split("\n") if x.startswith("- 0x401800"))
+        assert "GetOther18 gives back and 5 more not said here; 8 calls" in line
+
+    def test_less_is_said_of_the_values_before_a_call_is_left_out(self) -> None:
+        maker = {"function": "0x409000", "plain_strings": _texts(*(f"y{i}" * 29 for i in range(2)))}
+        inner = {"made_by": "0x409000", "made_from": ["z" * 200]}
+        call = {"at": "0x407010", "callee": "0x409100", "entries": 2}
+        call["items"] = ["/in", {"made_by": "0x409000", "made_from": [inner]}]
+        own = {0x7000: {"plain_strings": _texts("a"), "text_lists": [call]}}
+
+        def line(size: int) -> str:
+            own[0x7000]["plain_strings"] = _texts("w" * size)
+            index = _with_own(own)
+            index.structured["rows"].append(maker)
+            lines = render_pack([index], 0).split("\n")
+            return next(one for one in lines if one.startswith("- 0x407000"))
+
+        whole = len(line(1)) - 1
+        # As the text beside them grows: whole, without the maker's texts, the values of the calls
+        # alone, the calls without them, and only then no call.
+        said = [line(OWN_LINE_CHARS - whole + over) for over in (-10, 60, 200, 360, 1_000)]
+        assert ["y0y0" in one for one in said] == [True, False, False, False, False]
+        assert ["zzz" in one for one in said] == [True, True, False, False, False]
+        assert ["handed texts: 0x407010" in one for one in said] == [*[True] * 4, False]
+        assert "set at run time: where they come from is not said here; 1 call to" in said[3]
+        assert "{1}: what 0x409000 gives back, given {2}; {2}: what 0x409000" in said[1]
+        assert (
+            "{1}: what 0x409000 gives back, given {2}; {2}: where it comes from is not said here; "
+        ) in said[2]
+
+    def test_a_cut_text_counts_its_own_characters_alone(self) -> None:
+        assert bounded_text("abc{1}defg", 8, [(3, 6)]) == '"abc{1}de" (cut: 7 characters)'
+        assert bounded_text("abc{1}defg", 5, [(3, 6)]) == '"abc" (cut: 7 characters)'
 
     def test_where_the_calls_do_not_fit_the_lines_are_whole_without_them(self) -> None:
         texts = [f"text number {i} " + "y" * 280 for i in range(10)]

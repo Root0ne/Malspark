@@ -16,10 +16,10 @@ import pytest
 
 from malspark.core.declared_reading import facts_record
 from malspark.extractors.act_rows import ActRows, ReadCode, RowCheck, row_stands
-from malspark.extractors.told_rows import _Record, tells_a_record
+from malspark.extractors.told_rows import _Record, tells_a_line, tells_a_record
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND
-from tests.linear_cost import assert_scales_grown
+from tests.linear_cost import assert_scales, assert_scales_grown
 
 EVENT = "cmd.exe /c vssadmin delete shadows /all"
 OLD, NEW = "C:\\data\\old.txt", "C:\\data\\new.txt"
@@ -624,6 +624,122 @@ class TestACallOfTheIndex:
     def test_without_what_the_call_is_given_says_nothing_of_it(self) -> None:
         for row in ("0x401080", "To 0x402000: 0x401080", "0x401080 ...", "0x401080 `...`"):
             assert _checked(self._index(), row).note, row
+
+    MADE = ({"value": 1, "handed_in": "rax"}, {"value": 2, "made_by": "0x403000"})
+
+    def _with_values(self) -> LedgerEntry:
+        host = {"made_by": "0x404000", "made_from": ["/node:", self.MADE[0]]}
+        share = {"made_by": "0x404000", "made_from": ["run of ", self.MADE[1]]}
+        cell = {"at": "0x401080", "entries": 4, "items": ["wmic", host, "call", share]}
+        cell["callee"] = "0x402000"
+        row = {"function": "0x401000", "text_lists": [cell]}
+        text = {"text": "a helper's own text", "at": "0x405000"}
+        helper = {"function": "0x403000", "plain_strings": [text]}
+        names = {"0x404000": "runtime.concatstring2"}
+        held = {"image_base": "0x400000", "rows": [row, helper], "function_names": names}
+        return _entry("function_index", held).model_copy(
+            update={"facts": facts_record("static", "function_index")}
+        )
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            '0x401080 `wmic /node:{1} call "run of {2}"`',
+            "0x401080 wmic /node:<this machine> call run of <the share>",
+            "0x401080 `wmic /node:<this machine> call ... {2}`",
+            '0x401080 `wmic ... call "run of {2}"`',
+            "0x401080 `wmic /node:... call`",
+            "0x401080 `wmic /node:{1} ...` ... {1}: an argument of this function",
+            # The call and some of its values, in either order and in our own words for them.
+            '0x401080 `wmic /node:{1} call "run of {2}"`; {2}: what 0x403000 gives back',
+            '0x401080 `wmic /node:{1} call "run of {2}"`\n{1}: an argument of this function, as it '
+            "came in (rax)",
+            "{1}: an argument of this function, as it came in (rax); {2}: what 0x403000 gives "
+            'back; 1 call to 0x402000 handed texts: 0x401080 `wmic /node:{1} call "run of {2}"`',
+            'values set at run time: {2}: what 0x403000 (holds the text "a helper\'s own text") '
+            'gives back; 1 call to 0x402000 handed texts: 0x401080 `wmic /node:{1} call "run '
+            'of {2}"`',
+            "Values set at run time in 0x401000; each number is a value of its own, the same "
+            "wherever it stands. In your own text say what it is, never its number:\n"
+            "{2}: what 0x403000 gives back\nThe calls of 0x401000:\n"
+            'To 0x402000:\n0x401080 `wmic /node:{1} call "run of {2}"`',
+        ],
+    )
+    def test_is_found_with_its_values_or_words_for_them(self, row: str) -> None:
+        assert _checked(self._with_values(), row) == RowCheck()
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            '0x401080 `wmic /node:{2} call "run of {2}"`',
+            '0x401080 `wmic /node:{1} call "run of {1}"`',
+            "0x401080 `wmic <this machine> call ...`",
+            "0x401080 `wmic /node:<this machine> start ...`",
+            "0x401080 `wmic /node:<this machine><another> call`",
+            "0x401080 `{1} ... {2}`",
+            "0x401080 `<this machine> ... <the share>`",
+            # What a helper holds is none of the call's, and a value has its own origin alone.
+            '0x401080 `wmic ... "a helper\'s own text"`',
+            "0x401080 `... a helper's own text`",
+            "0x401080 `{1} ... {2}` ... {2}: what 0x403000 gives back",
+            '0x401080 `wmic /node:{1} call "run of {2}"`; {1}: what 0x403000 gives back',
+            '0x401080 `wmic /node:{1} call "run of {2}"`; {3}: what 0x403000 gives back',
+            "Values set at run time in 0x409000; each number is a value of its own, the same "
+            "wherever it stands: {2}: what 0x403000 gives back 0x401080 `wmic /node:{1} call`",
+            '{2}: what 0x403000 gives back; 0x401080 `wmic /node:{1} start "run of {2}"`',
+        ],
+    )
+    def test_with_another_value_or_none_of_its_texts_is_not(self, row: str) -> None:
+        assert _checked(self._with_values(), row).note
+
+    def _of_two_calls(self) -> LedgerEntry:
+        cells = [
+            {"at": "0x401080", "callee": "0x402000", "items": ["first part", self.MADE[0]]},
+            {"at": "0x401090", "callee": "0x402000", "items": ["second part", self.MADE[1]]},
+        ]
+        row = {"function": "0x401000", "text_lists": [{"entries": 2, **cell} for cell in cells]}
+        held = {"image_base": "0x400000", "rows": [row]}
+        return _entry("function_index", held).model_copy(
+            update={"facts": facts_record("static", "function_index")}
+        )
+
+    @pytest.mark.parametrize(
+        ("values", "right"),
+        [
+            # Those of the function's other call, as a note and the pack's line have them together.
+            ("{1}: an argument of this function, as it came in (rax)", True),
+            (
+                "{1}: an argument of this function, as it came in (rax); {2}: what 0x403000 gives "
+                "back and 3 more not said here",
+                True,
+            ),
+            # What the lines say where the origin stands elsewhere.
+            ("{1}: said above for 0x401000", True),
+            ("{1}, {2}: said above for 0x401000", True),
+            ("{2}: what 0x403000 gives back; {1}: where it comes from is not said here", True),
+            ("values set at run time: where they come from is not said here", True),
+            ("{1}: said above for 0x403000", False),
+            ("{3}: said above for 0x401000", False),
+            ("{1}: what 0x403000 gives back", False),
+            ("values set at run time: where they come from is known", False),
+        ],
+    )
+    def test_with_any_value_line_of_its_function(self, values: str, right: bool) -> None:
+        for row in (
+            f'{values}; 2 calls to 0x402000 handed texts: 0x401080 `"first part" {{1}}`',
+            f'{values}\nThe calls of 0x401000:\nTo 0x402000:\n0x401090 `"second part" {{2}}`',
+        ):
+            assert (_checked(self._of_two_calls(), row) == RowCheck()) is right, row
+
+    def test_words_of_its_own_stay_linear(self) -> None:
+        def build(size: int) -> tuple[str, list[str]]:
+            line = "0x401080 `" + "ab{1}" * size + "`"
+            return "0x401080 `... " + "ab<it>" * 16 + "x`", [f"to 0x1: {line}"] * 2
+
+        assert_scales(build, 2_000, lambda held: tells_a_line(held[0], held[1]))
+        row, lines = build(200)
+        assert not tells_a_line(row, lines)
+        assert not tells_a_line(row.replace("ab<it>", "ab<it>" * 2), lines)
 
     def test_its_texts_alone_name_no_call(self) -> None:
         for row in ('"netsh" ... "enable=Yes"', "group=Found Things"):

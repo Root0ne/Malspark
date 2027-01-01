@@ -1527,11 +1527,16 @@ def function_index(path: str, address: str = "", carved_path: str = "") -> dict[
     each in its order, an entry not read as ``null``, a text the program may
     write with ``section_writable``, as the file holds it, and under
     ``ends_at_null`` a list that ends at an entry that is no text where that one
-    is null. In 32-bit code that does not count its texts, a list whose slots are
-    addressed by ``esp`` after a call is not stated. An address no function
-    starts at or holds is a ``no:`` sentence. Nothing is run. The triage pack builds its
-    index with capa; the run-state block names that entry and says whether its
-    output was kept.
+    is null. An entry set at run time says where it comes from: ``made_by`` is the
+    function or import whose call gave it back and ``made_from`` what that call was
+    given, ``handed_in`` the argument of the function it is, ``read_from`` the
+    value that leads to the memory it was loaded from, and ``one_of`` the values
+    the path taken decides between. ``value`` is its number in the function, the
+    ``{n}`` of a call as the notes write it. In 32-bit code that does not count
+    its texts, a list whose slots are addressed by ``esp`` after a call is not
+    stated. An address no function starts at or holds is a ``no:`` sentence.
+    Nothing is run. The triage pack builds its index with capa; the run-state block
+    names that entry and says whether its output was kept.
     """
     return _guard(
         artefact_index_tools.TOOL,
