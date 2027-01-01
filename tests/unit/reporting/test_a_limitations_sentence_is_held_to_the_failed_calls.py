@@ -705,9 +705,7 @@ def test_the_stored_run_s_false_rewrite_is_not_put_in_and_a_true_one_is() -> Non
     done, _ = _ask(report, ledger, {"sentences": [row]}, {"sentences": [row]})
     # Not put in, and not kept: the closing paragraph leaves the sentence out (T-554).
     _left_out_alone(report, done, body)
-    # The one counted is the keep the helper adds for a section 5 sentence that calls the
-    # sandbox without a file record, where its entry lists dropped files.
-    assert done.summary["not_applied"] == 1
+    assert done.summary["not_applied"] == 0
     # The same claim covered by the emulation call that stands is not put in either.
     covered = (
         "The reversing tools for emulation, batch decompilation and disassembly failed, so the "
@@ -914,9 +912,10 @@ def test_a_section_5_sentence_saying_a_comparison_fails_is_put_in() -> None:
     done, _ = _ask(report, ledger, {"sentences": [row]})
     assert done.summary["rewritten"] == 1
     # No finding of the payloads row: the one finding is the limitations sentence's, whose
-    # refused row stays its last answer (T-600).
+    # refused row stays its last answer (T-600). Its place counts the rows before it, one of
+    # them for the section 5 sentence that denies a file record beside dropped files.
     assert [_said(r) for r in done.tally.unresolved if r["code"] == FAILURE_REDONE_CODE] == [
-        "row 55: limitations keeps the sentence, but it says a call failed or a reading could "
+        "row 56: limitations keeps the sentence, but it says a call failed or a reading could "
         "not be made, while a later call redid it (ev_0168 by ev_0171; ev_0187 by ev_0191; "
         "ev_0169 by ev_0170). Rewrite it citing ev_0171 and ev_0191 and ev_0170 and saying what "
         f"each answered, {_UNREDONE_DENIAL}, or drop it. {_LEFT_OUT_END}"

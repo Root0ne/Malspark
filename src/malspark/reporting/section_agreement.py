@@ -229,10 +229,9 @@ re-applies stored answers with no model call (:class:`StoredAnswers`), exactly, 
 where the mask left every answer of the round unchanged (T-736).
 
 A sentence of any writable passage that denies a whole kind of record a detonation holds, or
-gives a command another number of runs than its command lines have, is held to a ``record.N``
-fact (``reporting.recorded_kinds``): a keep of it and a rewrite that says it again are refused,
-and where no answer changed it the platform sets the number right, where the sentence can be
-read without doubt, or the fact after it (:func:`_set_to_the_record`).
+gives one command its program's number of runs, is asked about with a ``record.N`` fact
+(``reporting.recorded_kinds``): a keep of it by a model that saw the fact stands, and where no
+answer for it passed the fact follows it (:func:`_after_the_sentence`).
 
 Every step is one pass over the passages and the answer's rows.
 """
@@ -331,7 +330,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
-from malspark.reporting.recorded_kinds import RECORD_OTHERWISE_CODE, RecordReader
+from malspark.reporting.recorded_kinds import RecordReader
 from malspark.reporting.sentence_ends import FACT_AFTER, close_end, ends_sentence, pieces
 from malspark.reporting.statement_nature import found_in, only_hedges
 from malspark.schemas.evidence import entry_ids_in
@@ -438,9 +437,8 @@ HELD_UNLISTED_CODE = "agreement.held_unlisted"
 # the ledger's own lines hold, and one of a value cell or a capability bullet where
 # a row was read, is left out instead, as its question says. Also a
 # section 5 denial a decoded value's fact contradicts whose rewrite in the model's
-# words passed no check: the fact follows it, and what stood recorded. And any sentence a
-# ``record.N`` fact says otherwise of: its number is set right where it can be read without
-# doubt, else the fact follows it.
+# words passed no check: the fact follows it, and what stood recorded. And a sentence a
+# ``record.N`` fact is about for which no answer passed: the fact follows it.
 QUALIFIED_CODE = "agreement.qualified"
 # A sentence of the conclusion or the limitations, of a record's value cell or of a
 # capability bullet, or a held absence of the body, that the answer kept on no
@@ -645,9 +643,8 @@ class Passage:
     # The ledger's count of failed calls, which a sentence or a rewrite giving
     # failed calls a number is held to; ``None`` where the ledger holds none.
     counts: FailureCounts | None = None
-    # What the detonations recorded, which a sentence and a rewrite are held to, and the
-    # sentences it says otherwise of, each with the ids of its ``record.N`` facts.
-    record: RecordReader | None = None
+    # The sentences what the detonations recorded was counted otherwise than, each with the
+    # ids of its ``record.N`` facts.
     recorded: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # The names a fact about a name the run holds is about (an API, an export, a
     # decoded text): a sentence writing one is about the fact (``_about``, T-600).
@@ -1652,14 +1649,13 @@ def _count_fact(counts: FailureCounts, failed: Sequence[FailedCall]) -> Passage:
 
 
 def _record_passages_of(passages: Sequence[Passage], entries: Sequence[Any]) -> list[Passage]:
-    """Hold each sentence of ``passages`` to what the detonations recorded
-    (``recorded_kinds.RecordReader``): one fact for each thing the record says otherwise."""
+    """Read each sentence of ``passages`` against what the detonations recorded
+    (``recorded_kinds.RecordReader``): one fact for each thing counted otherwise."""
     from malspark.analysis.detonation_record import recorded_runs
 
     reader = RecordReader(recorded_runs(entries))
     facts: dict[str, Passage] = {}
     for passage in passages:
-        passage.record = reader
         found: dict[str, tuple[str, ...]] = {}
         for sentence in _sentences_of(passage.text):
             for said in reader.against(sentence):
@@ -5360,15 +5356,6 @@ def _row_violations(
                     path=f"{path}.rewrite",
                 )
             )
-    if passage.record is not None and span is not None and row.decision != "drop":
-        answers = row.decision == "rewrite"
-        out.extend(
-            replace(otherwise, message=f"row {safe_finding_value(index + 1)}: {otherwise.message}")
-            for otherwise in passage.record.violations(
-                row.rewrite if answers else span[2],
-                f"{path}.{'rewrite' if answers else 'decision'}",
-            )
-        )
     out.extend(_answer_violations(row, index, passage, sources, span, by_id))
     if row.decision == "rewrite" and passage.check is not None:
         # What the field the passage stands in holds its text to holds the
@@ -5981,8 +5968,7 @@ def _ledger_refuses_keep(passage: Passage, sentence: str, by_id: Mapping[str, Pa
             count_disagrees(sentence, passage.counts) or _decisive_unread(passage, sentence)
         )
     return bool(
-        sentence in dict(passage.recorded)
-        or _listing_says_read(passage, sentence, by_id)
+        _listing_says_read(passage, sentence, by_id)
         or (passage.sourced_check is not None and passage.sourced_check(sentence, (), "", ""))
         or count_disagrees(sentence, passage.counts)
     )
@@ -8182,7 +8168,7 @@ def _held_unlisted(
                 if passage.whole
                 else "holds a sentence of a closing section, every one of which is answered"
                 if passage.closing
-                else "says otherwise than a record.N fact"
+                else "speaks of what a record.N fact counts"
                 if sentence in dict(passage.recorded)
                 else "gives failed calls a number the ledger's count may not"
                 if count_disagrees(sentence, passage.counts)
@@ -8437,10 +8423,10 @@ def prompt_text(passages: Sequence[Passage]) -> str:
             named = dict(passage.ledger_named)
             absent = tuple(a for a in absent if a not in named)
             if passage.recorded:
-                # Read off the passage by code: no keep of one passes.
                 lines.append(
-                    f"  [{passage.id}] each of these says otherwise than what the detonations "
-                    "recorded; rewrite it on the fact named, citing an entry it cites: "
+                    f"  [{passage.id}] the detonations were counted for what each of these "
+                    "speaks of: keep it where it is true beside the fact named, else rewrite it "
+                    "on that fact, citing an entry it cites: "
                     + "; ".join(
                         f"{quoted_value(sentence)} ({', '.join(ids)})"
                         for sentence, ids in passage.recorded
@@ -9280,7 +9266,8 @@ def _held_to_the_record(
     keep of a sentence such a rewrite was refused for, or of one the question beside an
     entry's rows offered a keep of, is the end the round itself named: it is asked for no
     source and no quote. Nor is a keep of a sentence nothing was asked of
-    (``Passage.hedges``), or a rewrite in its own words."""
+    (``Passage.hedges``), or a rewrite in its own words; nor one of a sentence of the body
+    read beside what the detonations recorded (``Passage.recorded``)."""
     found: dict[int, list[Violation]] = {}
     refuted.room = _RETRY_ROWS_CHARS
     for at, (index, row, passage, _own, _rewritten, span, _told) in enumerate(checked):
@@ -9299,7 +9286,11 @@ def _held_to_the_record(
             row.decision == "keep"
             and of is not None
             and span is not None
-            and ((of.id, span[0]) in refuted.places | refuted.offered or span[2] in of.hedges)
+            and (
+                (of.id, span[0]) in refuted.places | refuted.offered
+                or span[2] in of.hedges
+                or (not of.closing and span[2] in dict(of.recorded))
+            )
         ):
             own = [v for v in own if v.code not in _QUOTE_CODES]
         elif of is not None and span is not None and span[2] in of.hedges:
@@ -9421,9 +9412,9 @@ def apply_rows(
             and span is not None
             and span[2] in dict(passage.recorded)
             and not _held_by_the_ledger(passage, span[2])
-            and any(v.code == RECORD_OTHERWISE_CODE for v in found)
+            and found
         ):
-            # What the record says is set into it or after it below (:func:`_set_to_the_record`).
+            # The recorded fact follows it below (:func:`_after_the_sentence`).
             counts["not_applied"] += 1
             continue
         held = _ends_on_answer(passage, span[2]) if passage and span else ""
@@ -9745,7 +9736,7 @@ def apply_rows(
         written.extend(
             _qualify_unread_left(passages, by_id, spans, _sentences, counts, whole=not rows)
         )
-    written.extend(_set_to_the_record(passages, by_id, spans, _sentences, counts))
+    written.extend(_after_the_sentence(passages, by_id, spans, _sentences, counts, passed))
     # Why a held sentence no row answers is left out: one reason for every such sentence
     # where the question got no answer at all.
     unanswered = (
@@ -10335,49 +10326,40 @@ def _qualify_unread_left(
     return out
 
 
-def _set_to_the_record(
+def _after_the_sentence(
     passages: Sequence[Passage],
     by_id: dict[str, Passage],
     spans: dict[str, list[tuple[int, int, str]]],
     sentences_of: Callable[[Passage], _Sentences],
     counts: dict[str, int],
+    passed: Collection[tuple[str, int]],
 ) -> list[Violation]:
-    """Set right each sentence the detonations' record says otherwise of that no answer changed.
-
-    A number the sentence can be read for without doubt is replaced (``recorded_kinds.Said.fixed``);
-    for anything else the record's fact follows the sentence (:func:`_qualified`). A sentence the
-    ledger's own lines hold is left to its own end. What stood is recorded.
+    """Put the counted fact behind each sentence a ``record.N`` fact is about and no answer
+    passed for. The sentence stays as written; one the ledger's own lines hold has its own end.
     """
     out: list[Violation] = []
     for passage in passages:
-        if passage.record is None or passage.write is None:
-            continue
-        taken = spans.setdefault(passage.id, [])
         for sentence, ids in passage.recorded:
             span = sentences_of(passage).span(sentence)
+            taken = spans.setdefault(passage.id, [])
             if (
                 span is None
+                or (passage.id, span[0]) in passed
                 or _held_by_the_ledger(passage, sentence)
                 or any(span[0] < end and start < span[1] for start, end, _ in taken)
             ):
                 continue
-            said = passage.record.against(sentence)
-            rewrite = next((one.fixed for one in said if one.fixed), "") or span[2]
-            left = {one.fact for one in said if not one.fixed}
-            facts = [by_id[i] for i in ids if by_id[i].qualifier in left]
-            if facts:
-                rewrite = _qualified(rewrite, facts)
-            taken.append((span[0], span[1], rewrite))
+            facts = [by_id[i] for i in ids]
+            taken.append((span[0], span[1], _qualified(span[2], facts)))
             counts["qualified"] += 1
             out.append(
                 Violation(
                     code=QUALIFIED_CODE,
                     message=(
-                        f"A sentence of {safe_finding_value(passage.label)} says otherwise than "
-                        f"{safe_finding_value(', '.join(ids))}, what the detonations recorded, and "
-                        "no answer changed it: the platform sets it to the record: "
-                        f"{safe_finding_value(span[2])!r} now reads "
-                        f"{safe_finding_value(rewrite)!r}."
+                        f"No answer passed for a sentence of {safe_finding_value(passage.label)} "
+                        f"that speaks of what {safe_finding_value(', '.join(ids))} counts: the "
+                        f"fact follows it. {safe_finding_value(span[2])!r} is followed by "
+                        f"{safe_finding_value('; '.join(fact.qualifier for fact in facts))!r}."
                     ),
                     path=_held_at(passage),
                 )

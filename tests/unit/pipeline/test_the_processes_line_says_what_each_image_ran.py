@@ -125,11 +125,14 @@ class TestTheLine:
         shares = [_row(TOOL, "tool share x")] * 2
         line = _line([*stops, *shares])
         assert (
-            'tool.exe ×82 in all, by command: ×80 "tool stop service0" and 39 more like it '
-            '("tool stop service1", "tool stop service2", "tool stop service3", '
+            'tool.exe ×82 in all, by command: ×80 "tool stop service0" and 39 more like it, '
+            'each line ×2 ("tool stop service1", "tool stop service2", "tool stop service3", '
             '"tool stop service4", …); ×2 "tool share x"; '
         ) in line
         assert "distinct" not in line and "each command line" not in line
+        often = _line([*stops, *shares, *[_row(TOOL, "tool stop service0")] * 9])
+        assert '×89 "tool stop service0" (this line ×11) and 39 more like it ' in often
+        assert '("tool stop service1" (this line ×2), ' in often
         unstated = _line([*stops, *shares, _row(TOOL)])
         assert '×2 "tool share x"; ×1 with no command line recorded' in unstated
         assert "tool.exe ×6 (each command line ×2): " in _line(

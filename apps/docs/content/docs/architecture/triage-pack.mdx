@@ -758,7 +758,8 @@ process is linked to itself or to an unstated parent; its line states the count 
 section in the room it has. Before them the line says once what the detonation recorded
 (`analysis.detonation_record`): how many processes, dropped files, memory regions, DNS
 queries, network flows and signatures, and how many registry writes the signatures' listed
-rows state, each with the entry that holds the whole list, and the kinds no entry holds whole.
+rows state, each with the entry that holds the whole list. A list that is absent, paged or
+read in part gives no number and no zero; its kind is named as not counted.
 The sections the report has no list of stand at its end by their reason, as not known, which is
 not "did not happen": a report with no list of file operations may list the files the run left.
 **Decision:** the items are served by one read-only tool, `sandbox_items`,
@@ -1166,9 +1167,10 @@ lines stand in the entry, the image's head says how many were recorded and how
 many of them are shown, how many kinds there are where one is left out, and
 names the entry. The image's count is no command's: where its
 lines are of several kinds and one of them repeats with other values, each kind
-stands under its own count of processes, with its first line and how many more
-lines are like it, and no number of lines is given for the image; else how often
-each line ran stands in the head where it is the same for all, or beside each line. The head also
+stands under its own count of processes, with its first line, how many more
+lines are like it and how often each of them ran, and no number of lines is given
+for the image; else how often each line ran stands in the head where it is the
+same for all, or beside each line. The head also
 counts the processes of the image for which no command line was recorded. A line
 that left something out or cut a command line says once, at its end, which call
 lists every row. Where the sandbox recorded no command line, the

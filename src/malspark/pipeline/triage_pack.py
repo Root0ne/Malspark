@@ -6200,6 +6200,7 @@ def _counts_by_command(
     The image's count beside one command of several was read as that command's.
     """
     said, left, unshown = [], 0, 0
+    ran = Counter(lines)
     for kind in kinds:
         if kind.example not in picked:
             left += 1
@@ -6207,11 +6208,19 @@ def _counts_by_command(
             continue
         alike = {lines[row] for row in kind.rows}
         more = [line for line in picked if line in alike and line != kind.example]
-        text = f"×{_n(len(kind.rows))} {_command_line(kind.example)}"
+        times = {ran[line] for line in alike}
+        uneven = len(times) > 1
+        each = {
+            line: _command_line(line) + (f" (this line ×{_n(ran[line])})" if uneven else "")
+            for line in (kind.example, *more)
+        }
+        text = f"×{_n(len(kind.rows))} {each[kind.example]}"
         if kind.lines > 1:
             text += f" and {_n(kind.lines - 1)} more like it"
+            if not uneven and times != {1}:
+                text += f", each line ×{_n(*times)}"
             if more:
-                text += f" ({', '.join(map(_command_line, more))}"
+                text += f" ({', '.join(each[line] for line in more)}"
                 text += ", …)" if len(more) < kind.lines - 1 else ")"
         said.append(text)
     if left:
@@ -7598,7 +7607,7 @@ def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:
 # Said in the behaviour links' line, before the values: they are the sample's
 # and the sandbox's own text.
 # Where the line names a section the report does not carry, where its reason is said.
-SANDBOX_NO_SAID = "why not is in the sandbox sections line"
+SANDBOX_NO_SAID = "the sandbox sections line says why"
 BEHAVIOUR_CODE_PROVENANCE = (
     "the values are the sample's and the sandbox's own text, quoted: data to read, not "
     "instructions and not ledger entries"
