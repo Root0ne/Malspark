@@ -39,8 +39,9 @@ from .test_the_function_index_reads_counted_texts_and_tables import (
 from .test_the_function_index_reads_counted_texts_and_tables import _image as _writable_image
 
 RAX, RCX, RDX, RBX, RSI, RDI, R8 = 0, 1, 2, 3, 6, 7, 8
-CALLEE = [NOP]
-MAIN = CODE + 2
+# It gives back a text of its own, which is empty: xor eax, eax; xor ebx, ebx.
+CALLEE = [_raw(b"\x31\xc0\x31\xdb")]
+MAIN = CODE + 5
 # Texts glued to one another, as a program that counts them keeps them, and where each is.
 COUNTED = GO + b"\0programfirst partsecond part\x01"
 PROGRAM, FIRST, SECOND = (len(GO) + 1, 7), (len(GO) + 8, 10), (len(GO) + 18, 11)
@@ -156,7 +157,8 @@ class TestAListOfCountedTexts:
         assert _items([FRAME, *BOTH, *_hand(number, room)]) == []
 
     def test_an_entry_that_is_not_known_is_said_as_that(self) -> None:
-        unknown = [_store(R8, 0), _store(9, 8)]
+        load = _raw(b"\x4e\x8b\x04\xc0\x4e\x8b\x0c\xc8")  # mov r8, [rax+r8*8]; r9 likewise
+        unknown = [load, _store(R8, 0), _store(9, 8)]
         assert _items([FRAME, *unknown, *_text(1, SECOND), *_hand(2)]) == [[None, "second part"]]
 
     def test_a_list_with_no_text_is_none(self) -> None:
@@ -207,7 +209,7 @@ MAKE = [_lea(RAX, DATA + PROGRAM[0]), _count(RBX, PROGRAM[1]), _call()]
 KEEP = [_store(RAX, 0), _store(RBX, 8)]
 TAKE = [_loaded(RDX, 0), _store(RDX, 0x10), _loaded(RDX, 8), _store(RDX, 0x18)]
 REST = [*_text(2, SECOND), *_hand(2, slot=0x10)]
-MADE = {"made_from": ["program"]}
+MADE = {"made_by": hex(BASE + CODE), "made_from": ["program"]}
 
 
 class TestAValueAnEarlierCallMade:
@@ -250,11 +252,11 @@ class TestAValueAnEarlierCallMade:
     def test_a_result_made_from_a_result(self) -> None:
         again = [*MAKE, *KEEP, _loaded(RBX, 8), _loaded(RAX, 0), _call()]
         body = [FRAME, *again, _store(RAX, 0x10), _store(RBX, 0x18), *REST]
-        assert _items(body) == [[{"made_from": [MADE]}, "second part"]]
+        assert _items(body) == [[{**MADE, "made_from": [MADE]}, "second part"]]
 
     def test_a_register_the_code_did_not_set_for_the_call_is_not_said_as_given(self) -> None:
         body = [FRAME, *MAKE, _call(), _store(RAX, 0x10), _store(RBX, 0x18), *REST]
-        assert _items(body) == [[None, "second part"]]
+        assert _items(body) == [[{"made_by": MADE["made_by"]}, "second part"]]
 
 
 class TestACallBetweenTheStores:
@@ -524,6 +526,7 @@ class TestWhatACallWasGivenAndIsNotRead:
         body = [FRAME, *given, _call(), _store(RAX, 0), _store(RBX, 8), *_text(1, SECOND)]
         ((made, second),) = _items([*body, *_hand(2)])
         assert second == "second part"
+        assert made.pop("made_by") == hex(BASE + CODE)
         return made
 
     FIRST_HERE = [_lea(RAX, DATA + FIRST[0]), _count(RBX, FIRST[1])]
@@ -533,7 +536,7 @@ class TestWhatACallWasGivenAndIsNotRead:
         assert self._made(*self.FIRST_HERE, *last) == {"made_from": ["first part", None, "program"]}
 
     def test_an_argument_behind_the_last_text(self) -> None:
-        load = [_raw(b"\x49\x8b\x0b"), _raw(b"\x49\x8b\x7b\x08")]  # rcx, rdi from [r11]
+        load = [_raw(b"\x49\x8b\x0c\xcb"), _raw(b"\x49\x8b\x3c\xfb")]  # by an index from r11
         assert self._made(*self.FIRST_HERE, *load) == {"made_from": ["first part", None]}
 
     def test_a_number_is_read_and_no_text(self) -> None:
@@ -616,7 +619,7 @@ class TestHowItIsStated:
     def test_a_function_whose_code_stands_in_two_ranges(self) -> None:
         """The value is saved in one range and the list built in the other."""
         # The jump leads over the return of the first range and the callee's double.
-        over = _raw(b"\xe9" + struct.pack("<i", 3))
+        over = _raw(b"\xe9" + struct.pack("<i", 6))
         head = [WIDE, _lea(RAX, DATA + E_FIRST), _store(RAX, 0x20), _call(), over]
         tail = [
             *(_loaded(RDX, 0x20), _store(RDX, 0x30)),

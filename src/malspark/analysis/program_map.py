@@ -31,8 +31,14 @@ give it:
   list), ``entries`` (how many it holds) and ``items``, in order: a text, or
   ``{"text": ..., "section_writable": true}`` for one the program may write,
   as the file holds it, or
-  ``{"made_from": [...]}`` for the result of a call that was given those, or
-  ``null`` for one that was not read. In ``before`` and ``made_from`` a
+  an object for one the file does not fix, by where the code shows that it
+  comes from, or ``null`` for one that was not read. The object has
+  ``made_from``, what the call whose result it is was given, and ``made_by``,
+  the address or the name of what that call names; or ``handed_in``, which
+  argument of the function it is; or ``read_from``, the value whose memory it
+  was loaded from, as such an object; or ``one_of``, the values it may be.
+  ``value`` is its number in the function: the same number is the same value,
+  and where it comes from stands where that number comes first. In ``before`` and ``made_from`` a
   ``null`` is one or more arguments in a row that were not read; numbers are
   not listed there. ``ends_at_null`` marks a list a null ends, where an item
   that is no text may be null too: the list then ends there.
@@ -185,14 +191,23 @@ class FileText(str):
 
 @dataclass(frozen=True)
 class MadeFrom:
-    """The result of a call, by the texts and results that call was given.
+    """A value the file does not fix, by where the code shows that it comes from.
 
-    What the call does with them is not said. ``None`` stands for arguments that
-    were not read, and ``left_out`` is how many the answer does not write.
+    The result of a call has the texts and values that call was ``given`` and the name or the
+    address of what it calls (``by``). What the call does with them is not said. ``None``
+    stands for arguments that were not read, and ``left_out`` is how many the answer does not
+    write. Any other is an argument of the function (``handed_in``), was loaded from memory
+    that the value ``read_from`` leads to, or is one of the ``given`` (``chosen``). ``number``
+    is the same wherever a function hands on the same value; 0 where it has none.
     """
 
     given: tuple[str | MadeFrom | None, ...]
     left_out: int = 0
+    by: str = ""
+    handed_in: str = ""
+    read_from: MadeFrom | None = None
+    chosen: bool = False
+    number: int = 0
 
 
 @dataclass(frozen=True)
@@ -861,9 +876,20 @@ def _given(values: Any, deep: int = 0) -> tuple[str | MadeFrom | None, ...]:
         if isinstance(value, Mapping) and isinstance(value.get("text"), str):
             out.append(FileText(value["text"]))
         elif isinstance(value, Mapping) and deep < _MADE_DEEP:
-            given = _given(value.get("made_from"), deep + 1)
-            known = any(v is not None for v in given)
-            out.append(MadeFrom(given, _count(value.get("left_out"))) if known else None)
+            chosen = "one_of" in value
+            given = _given(value.get("one_of" if chosen else "made_from"), deep + 1)
+            (base,) = _given([value.get("read_from")], deep + 1)
+            made = MadeFrom(
+                given if any(v is not None for v in given) else (),
+                _count(value.get("left_out")),
+                str(value.get("made_by") or ""),
+                str(value.get("handed_in") or ""),
+                base if isinstance(base, MadeFrom) else None,
+                chosen,
+                _count(value.get("value")),
+            )
+            known = made.given or made.by or made.handed_in or made.read_from or made.number
+            out.append(made if known else None)
         else:
             out.append(value if isinstance(value, str) else None)
     return tuple(out)

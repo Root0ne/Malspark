@@ -42,6 +42,8 @@ from .test_a_function_hands_a_list_of_texts_to_a_call import (
     _writable_image,
 )
 from .test_the_function_index_reads_counted_texts_and_tables import (
+    BASE,
+    CODE,
     Emit,
     _count,
     _lea,
@@ -186,7 +188,10 @@ class TestAListAnEntryMayEnd:
         body += [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x38)]
         body += [_slot(RCX, 0x30), _count(RDX, 2), _call()]
         stated, _unsure = _read(body, data=ENDED)
-        assert stated[-1]["items"] == [{"made_from": ["first part", None]}, "program"]
+        # The second entry is in both lists: the same value, and no more is known of it.
+        made = {"made_by": hex(BASE + CODE), "made_from": ["first part", {"value": 1}]}
+        assert stated[0]["items"][:2] == ["first part", {"value": 1}]
+        assert stated[-1]["items"] == [made, "program"]
 
 
 @pytest.mark.parametrize(
@@ -309,8 +314,12 @@ class TestAStructureSetInParts:
         texts = [*_pointers_at([E_FIRST, E_SECOND], 0x28), _slot(RCX, 0x28), _call()]
         name = [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x50), _slot(RCX, 0x48)]
         body = [*texts, _store(RAX, 0x48), *name, _count(RDX, 2), _call()]
-        assert _pair(pair=body) == ([[{"made_from": STATED}, "program"]], 1)
-        assert _pair(_store(9, 0x40), BRANCH, pair=body) == ([[None, "program"]], 1)
+        made = {"made_by": hex(BASE + CODE), "made_from": STATED}
+        assert _pair(pair=body) == ([[made, "program"]], 1)
+        assert _pair(_store(9, 0x40), BRANCH, pair=body) == (
+            [[{"made_by": made["made_by"]}, "program"]],
+            1,
+        )
 
 
 class TestARegisterPushedBehindTheNull:

@@ -227,9 +227,11 @@ def _ends_with(text: str, names: Iterable[str]) -> bool:
 def _word(item: Any) -> str:
     """An item of a list as a word: a text the file holds for good; of a call's result the
     texts it was given with a gap between them, since what the call makes of them is not said;
-    else a gap."""
+    else a gap, for one of several values too."""
     from malspark.analysis.program_map import FileText, MadeFrom
 
+    if isinstance(item, MadeFrom) and item.chosen:
+        return _GAP
     if isinstance(item, MadeFrom):
         parts = [_word(one) for one in item.given]
         if item.left_out or not any(_GAP in part for part in parts):

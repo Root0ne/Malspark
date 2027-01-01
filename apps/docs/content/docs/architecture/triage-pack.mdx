@@ -329,9 +329,18 @@ Each row holds, with the entry id that states each cell:
   (`tools.argument_lists`), under `text_lists`: the call's address (`at`), what
   is called (`callee`, or `slot` for a call through one), the texts among the
   call's arguments before the list (`before`) and the entries in their order
-  (`items`). An entry is a text, `made_from` with the texts that the call whose
-  result it is was given, up to three calls deep, or `null` where it was not
-  read. A text of a section the program may write is given as the file holds it
+  (`items`). An entry is a text, a value the file does not fix by where the code
+  shows that it comes from, or `null` where nothing is known of it. Such a value is
+  the result of a call, by what is called (`made_by`) and the texts and values that
+  call was given (`made_from`, up to three calls deep); an argument of the function
+  as it came in (`handed_in`: its number, or its register in code that counts its
+  texts); loaded from memory that one of these leads to (`read_from`); or one of two or
+  three that paths bring to one place (`one_of`), each of them known. `value` is its
+  number where a function holds more than one: the same number is the same value, and
+  another number is one set at another place, be it equal or not. Where a value comes
+  from stands where its number comes first. A call is named as what made a value only
+  where the code of the function it calls leaves one of its own there: one that saves
+  the registers and puts them back, or only clears memory, made nothing. A text of a section the program may write is given as the file holds it
   (`text`, with `section_writable`), and `ends_at_null` marks a list a stored null
   ends where an entry that is no text may be null too: the list then ends there.
   In `before` and `made_from`, `null` stands in its place for one or more
@@ -340,7 +349,8 @@ Each row holds, with the entry id that states each cell:
   holds on every path to the call is stated: each entry is stored in the
   straight run of code before it, and a value taken from another slot counts
   only where one store of the function sets that slot, before the load on every
-  path, and no call could write it. A row of structures begins as a list of
+  path, and no call could write it, or two stores of one value do. Where paths meet,
+  a register counts only if every branch and every call that leads there is known. A row of structures begins as a list of
   texts does, so a list is stated only where the function's frame has no room for as
   many rows of something wider in its place. In code that counts its texts an argument
   has one type: there one such list keeps the others handed to the same argument of the

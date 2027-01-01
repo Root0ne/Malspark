@@ -4,15 +4,20 @@ The function index states which texts the code hands to a call (``program_map.Ha
 The note beside a code listing, the index's lines in the pack and whoever reads a quoted line
 again write such a call with the functions here, so it reads the same everywhere::
 
-    0x401080 `tool /in "a name" <set at run time> <set at run time from "%s.bat", ?>`
+    0x401080 `tool /in "a name" <set at run time> <set at run time by 0x401200 from "%s.bat", ?>`
 
 A text of one plain word stands as it is and any other in quotation marks. What the code does
 not fix stands between angle brackets, which no plain word holds:
 
 * ``<set at run time>`` is one argument or more for which the index has no fixed text;
-* ``<set at run time from …>`` is what another call gave back, by the texts that call was
-  given. What it did with them is not known, so they are never joined; ``?`` among them is
-  one argument or more without a fixed text.
+* ``<set at run time by 0x401200 from …>`` is what a call of that function gave back, by what
+  that call was given. What it did with it is not known, so texts are never joined; ``?`` among
+  them is one argument or more without a fixed text;
+* ``handed in (…)`` is an argument of the function that makes the call, ``read from (…)`` what
+  was loaded from memory the value named leads to, and ``one of … or …`` what depends on the
+  path taken;
+* ``value 1`` is the number of a value in its function: the same number is the same value, and
+  where it comes from stands where the number comes first.
 
 Linear in the texts.
 """
@@ -42,7 +47,10 @@ MARK = f"<{MADE}"
 MADE_SAID = (
     "Where <set at run time> or ? stands, the index has read no one fixed text for an argument "
     "or more: it may be made, loaded, handed in or chosen among fixed texts while the program "
-    "runs, or be fixed bytes that are no plain text; see the code at the call"
+    "runs, or be fixed bytes that are no plain text; see the code at the call. What the code "
+    "shows of it stands beside: by which call it was made and from what, handed in as an "
+    "argument of the function, or read from memory. In one function the same value number is "
+    "the same value, said in full where it first stands"
 )
 # A text that stands without quotation marks: no white space, no quotation mark and no bracket
 # a mark of ours is written in.
@@ -67,7 +75,7 @@ def _word(text: str, quoted: Callable[[str], str]) -> str:
 
 
 def _made(item: MadeFrom | None, quoted: Callable[[str], str], end: str) -> str:
-    """A value the file does not fix; ``end`` is what else it may be."""
+    """A value the file does not fix, with what is known of it; ``end`` is what else it may be."""
     if item is None:
         return f"{MARK}{end}>"
 
@@ -75,14 +83,25 @@ def _made(item: MadeFrom | None, quoted: Callable[[str], str], end: str) -> str:
         if one is None:
             return "?"
         if isinstance(one, MadeFrom):
-            return f"({parts(one)})"
+            return f"({origin(one)})"
         return quoted(one)
 
-    def parts(one: MadeFrom) -> str:
+    def origin(one: MadeFrom) -> str:
+        said = [f"value {one.number}"] if one.number else []
         more = [f"{one.left_out} more"] if one.left_out else []
-        return ", ".join([*map(inner, one.given), *more])
+        if one.chosen:
+            return " ".join([*said, "one of", " or ".join([*map(inner, one.given), *more])])
+        if one.handed_in:
+            said.append(f"handed in ({one.handed_in})")
+        if one.read_from is not None:
+            said.append(f"read from {inner(one.read_from)}")
+        if one.by:
+            said.append(f"by {one.by}")
+        if one.given:
+            said.append(f"from {', '.join([*map(inner, one.given), *more])}")
+        return " ".join(said)
 
-    return f"{MARK} from {parts(item)}{end}>"
+    return f"{MARK} {origin(item)}{end}>"
 
 
 def handed_words(one: HandedList, quoted: Callable[[str], str] = _quoted) -> str:
