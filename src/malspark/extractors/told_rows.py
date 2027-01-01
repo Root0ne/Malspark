@@ -51,11 +51,11 @@ _NAMED_RE = re.compile(r" ?[:=] ?| ")
 # and its parent by a number, behind which a program is the parent's but in a list of fields.
 _NUMBERED_RE = re.compile(
     r"(?:(?P<guest>guest(?:[ _]pid)?)|(?P<pid>pid)|process(?:[ _]?id)?|proc(?:[ _]?id)?)"
-    r"(?: is)?[ :=#]{1,3}(?P<number>\d{1,10})(?![\w.])"
+    r"(?: is)?[ :=#]{1,3}(?P<number>\d{1,10})(?![\w.\u2026])"
 )
 _PARENT_RE = re.compile(
     r"(?:(?P<field>ppid)|parent(?:[ _](?:pid|process|id))*)"
-    r"(?: is)?[ :=#]{1,3}(?P<number>\d{1,10})(?![\w.])(?P<listed>,)?"
+    r"(?: is)?[ :=#]{1,3}(?P<number>\d{1,10})(?![\w.\u2026])(?P<listed>,)?"
 )
 _ID_FIELDS = frozenset({"id", "procid"})
 _NUMBER_FIELDS = frozenset({"pid", "process_id", "processid", "procid", "guest_pid"})
@@ -194,8 +194,14 @@ class _Record:
         begun = row[at:start].rstrip(" ,;([")
         # The end of a value begins behind the mark, or at ``at`` where a mark stands before it.
         behind += len(row[behind:]) - len(row[behind:].lstrip(" )]"))
-        is_behind = any(end <= at and not row[end:at].strip(" )]") for _start, end in self.marks)
+        before = max((end for _start, end in self.marks if end <= at), default=None)
+        is_behind = before is not None and not row[before:at].strip(" )]")
         found = ("", at)
+
+        def rank(one: tuple[str, int]) -> tuple[int, bool, str]:
+            # Of two values told as far, the event; and always the same one of the rest.
+            return one[1], one[0] in self.events, one[0]
+
         for value in values:
             left = value[len(begun) :]
             whole_word = not (begun[-1:].isalnum() and left[:1].isalnum())
@@ -203,9 +209,9 @@ class _Record:
                 end = _end_told(row, behind, left)
                 if len(begun) + len(end) >= LEAST_TOLD_CHARS:
                     to = behind + len(end) if end else at + len(begun)
-                    found = max(found, (value, to), key=lambda one: one[1])
+                    found = max(found, (value, to), key=rank)
             if is_behind and len(end := _end_told(row, at, value)) >= LEAST_TOLD_CHARS:
-                found = max(found, (value, at + len(end)), key=lambda one: one[1])
+                found = max(found, (value, at + len(end)), key=rank)
         return found
 
 
@@ -324,13 +330,14 @@ def _named(held: _Record, at: int) -> tuple[str, str, int, bool]:
 
 def tells_a_line(row: str, lines: Iterable[str]) -> bool:
     """Whether ``row`` names one of ``lines`` by its first word, a place in the code, and every
-    part of the row its marks leave stands there whole and in order."""
+    part of the row its marks leave stands there whole and in order. Without a quoted text
+    the row says nothing of what the line does."""
     said = _plain(row)
     parts = [part.strip(" ,;") for part in _LEFT_OUT_RE.split(said)]
     parts = [part for part in parts if part]
-    return sum(map(len, parts)) >= LEAST_TOLD_CHARS and any(
-        _in_order(parts, _plain(line)) for line in lines if line.partition(" ")[0] in said
-    )
+    if not _QUOTES_RE.search(row) or sum(map(len, parts)) < LEAST_TOLD_CHARS:
+        return False
+    return any(_in_order(parts, _plain(line)) for line in lines if line.partition(" ")[0] in said)
 
 
 def _in_order(parts: Iterable[str], line: str) -> bool:

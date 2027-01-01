@@ -25,11 +25,13 @@ from malspark.agents.judge_agent import (
     TECHNIQUE_MAP_FORM,
     TECHNIQUE_QUESTION_NOT_ASKED,
     JudgeAgent,
+    TechniqueReading,
+    _without_doubted,
     question_evidence,
     read_technique_answer,
     technique_question_text,
 )
-from malspark.extractors.act_rows import NO_ROW_CODE
+from malspark.extractors.act_rows import NO_ROW_CODE, ActRows
 from malspark.extractors.capability_matrix import build_capability_matrix, judge_questions
 from malspark.reporting.judge_decision import judge_decision
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
@@ -44,7 +46,7 @@ from malspark.schemas.isr_models import (
     AgentISR,
     ClaimEvidence,
 )
-from malspark.schemas.stix_models import Bundle, TechniqueReview
+from malspark.schemas.stix_models import Bundle, CheckedDecision, TechniqueDecision, TechniqueReview
 
 IN_BUNDLE = "T1112"  # Modify Registry
 HIDES = "T1027"  # Obfuscated Files or Information: claimed on a rule match alone
@@ -305,6 +307,18 @@ class TestAMap:
 
         assert CHECKED not in published
         assert "(the row it copied was not found in ev_0008)" in cells[CHECKED].not_published
+
+    @pytest.mark.parametrize(("decision", "stays"), [("map", False), ("keep", True)])
+    def test_read_of_a_broken_answer_is_asked_again_where_its_row_would_not_do(
+        self, decision: str, stays: bool
+    ) -> None:
+        row = _row(CHECKED, "ev_0008", "Erases: a.exe (process 7): file deleted", decision)
+        kind = CheckedDecision if decision == "map" else TechniqueDecision
+        said = kind(technique_id=row.pop("id"), **row)
+        reading = TechniqueReading([said], [], doubted=frozenset({CHECKED}))
+
+        read = _without_doubted(reading, [CHECKED], ActRows(_ledger()))
+        assert (read.decisions, read.unread) == (([said], []) if stays else ([], [CHECKED]))
 
     def test_on_a_row_found_nowhere_is_not_and_keeps_the_row(self) -> None:
         said = _row(CHECKED, "ev_0003", "SendEverything(host);", "map")

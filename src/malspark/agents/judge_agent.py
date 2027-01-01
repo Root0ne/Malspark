@@ -3276,12 +3276,15 @@ def _without_doubted(
     reading: TechniqueReading, asked: Sequence[str], rows: ActRows
 ) -> TechniqueReading:
     """``reading`` with each doubted keep or map whose row does not stand told as not read."""
+
+    def falls(said: Any) -> bool:
+        checked = rows.check(said.evidence_id, said.row)
+        if said.decision == "map":
+            return rows.refuses_a_map(said.evidence_id, checked)
+        return said.decision == "keep" and bool(checked.refused)
+
     lost = {
-        d.technique_id
-        for d in reading.decisions
-        if d.technique_id in reading.doubted
-        and d.decision in ("keep", "map")
-        and rows.check(d.evidence_id, d.row).refused
+        d.technique_id for d in reading.decisions if d.technique_id in reading.doubted and falls(d)
     }
     return TechniqueReading(
         [d for d in reading.decisions if d.technique_id not in lost],

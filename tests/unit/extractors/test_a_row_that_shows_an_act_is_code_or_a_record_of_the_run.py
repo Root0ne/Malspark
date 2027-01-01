@@ -213,7 +213,7 @@ class TestARowNotFoundAsQuoted:
 
         checked = rows.check("ev_0001", "command wmic shadowcopy delete")
         assert checked == RowCheck("", False, ROW_NOT_FOUND)
-        assert rows.needs_its_row("ev_0001")
+        assert rows.refuses_a_map("ev_0001", checked)
 
     def test_a_piece_too_short_to_place_is_not_found(self) -> None:
         assert not ActRows([_entry("decompile_function", CODE)]).check("ev_0001", "0);").found

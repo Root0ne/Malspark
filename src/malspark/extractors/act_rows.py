@@ -42,7 +42,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from malspark.core.safe_json import dumps
-from malspark.extractors.told_rows import records_in, tells_a_line, tells_a_record
+from malspark.extractors.told_rows import LEAST_TOLD_CHARS, records_in, tells_a_line, tells_a_record
 from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     answer_not_shown,
@@ -449,6 +449,16 @@ class _Quoted:
         given = {folded(held) for _keys, held in self.said} - {""}
         return any(folded(value) in given for value in values)
 
+    def calls(self, name: str) -> bool:
+        """Whether the row holds the folded ``name``, or the beginning of it where the row is cut
+        or ends: a piece that is no more, or enough of it to say which name is meant."""
+        begun = name[:LEAST_TOLD_CHARS]
+        return name in self.whole or any(
+            name.startswith(piece)
+            or ((at := piece.rfind(begun)) >= 0 and name.startswith(piece[at:]))
+            for piece in self.pieces
+        )
+
     @property
     def is_label(self) -> bool:
         """Whether every field the row gives is a name, a grade or an actor: no act among them."""
@@ -727,13 +737,16 @@ def _texts(value: Any) -> Iterator[str]:
             yield str(node)
 
 
-def _mappings(value: Any) -> Iterator[Mapping[str, Any]]:
+def _mappings(
+    value: Any, *, but_under: Collection[str] = frozenset()
+) -> Iterator[Mapping[str, Any]]:
+    """Every record ``value`` holds, at any depth, those under the keys ``but_under`` aside."""
     waiting = [value]
     while waiting:
         node = waiting.pop()
         if isinstance(node, Mapping):
             yield node
-            waiting.extend(node.values())
+            waiting.extend(h for key, h in node.items() if str(key).lower() not in but_under)
         elif isinstance(node, list | tuple):
             waiting.extend(node)
 
@@ -813,8 +826,8 @@ def _signature_events(data: Any, *, heads: bool = True) -> list[str]:
 
 def _signatures_called(data: Any) -> Iterator[tuple[set[str], Mapping[str, Any]]]:
     """Each signature, rule or row of one in ``data`` with what it is called, folded; the name
-    of a process is none."""
-    for node in _mappings(data):
+    of a process or of what an act was done on is none."""
+    for node in _mappings(data, but_under=_ACTOR_FIELDS | _EVENT_FIELDS | {"target"}):
         named = {str(key).lower(): held for key, held in node.items()}
         heads = _HEAD_FIELDS if _ACTOR_FIELDS.isdisjoint(named) else frozenset()
         names = {folded(t) for key in ("signature", *heads) for t in _texts(named.get(key))}
@@ -1212,12 +1225,15 @@ class ActRows:
 
     def _tells_a_name(self, entry_id: str, row: _Quoted) -> bool:
         """Whether a row not found is labels alone, or a signature's name with other words around
-        it: it states nothing that signature was seen on."""
+        it: it states nothing that signature was seen on. One too short to say anything ("n/a")
+        is no more."""
+        if len(row.whole) < LEAST_ROW_CHARS:
+            return True
         if row.said:
             return row.is_label
         called = False
         for names, node in _signatures_called(_data(*self._read(entry_id))):
-            if not any(name in row.whole for name in names):
+            if not any(map(row.calls, names)):
                 continue
             called = True
             is_row = any(str(key).lower() == "signature" for key in node)
@@ -1226,10 +1242,12 @@ class ActRows:
                 return False
         return called
 
-    def needs_its_row(self, entry_id: str) -> bool:
-        """Whether a technique no analyst claims is refused where its row is not found beside
-        ``entry_id``: it lists what signatures or rules were seen on."""
-        return self.can_show(entry_id) and not self._of(str(entry_id).strip().lower()).lenient
+    def refuses_a_map(self, entry_id: str, checked: RowCheck) -> bool:
+        """Whether a technique no analyst claims falls with the ``checked`` row of ``entry_id``:
+        refused, or not found beside what signatures or rules were seen on."""
+        return bool(checked.refused) or (
+            checked.note == ROW_NOT_FOUND and not self._of(str(entry_id).strip().lower()).lenient
+        )
 
     def check(self, entry_id: str, row: str) -> RowCheck:
         """Whether the row named of ``entry_id`` stands, and what could not be settled of it."""

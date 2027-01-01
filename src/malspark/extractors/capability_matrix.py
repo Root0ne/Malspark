@@ -2256,11 +2256,13 @@ class _NamedRows:
                     ]
                     moved["evidence_ids"] = list(dict.fromkeys([*cited, other]))
                 return moved
-        missing = checked.note == ROW_NOT_FOUND and (
-            self._rows.needs_its_row(given)
-            or (self._rows.is_code(given) and not self._rows.holds_every_line(given, decision.row))
+        missing = (
+            checked.note == ROW_NOT_FOUND
+            and self._rows.is_code(given)
+            and not self._rows.holds_every_line(given, decision.row)
         )
-        if decision.decision == "map" and missing:
+        falls = not checked.refused and (missing or self._rows.refuses_a_map(given, checked))
+        if decision.decision == "map" and falls:
             checked = RowCheck(row_not_found(given), False)
         if checked.refused:
             found = refusal_finding(checked)

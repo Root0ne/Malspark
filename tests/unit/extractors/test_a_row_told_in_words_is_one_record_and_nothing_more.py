@@ -16,7 +16,7 @@ import pytest
 
 from malspark.core.declared_reading import facts_record
 from malspark.extractors.act_rows import ActRows, ReadCode, RowCheck, row_stands
-from malspark.extractors.told_rows import tells_a_record
+from malspark.extractors.told_rows import _Record, tells_a_record
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND
 from tests.linear_cost import assert_scales_grown
@@ -352,12 +352,36 @@ class TestASignaturesEvent:
             # What another signature was seen on is not this one's event.
             (f"Deletes itself: a.exe (process 84), {OPENED}", False),
             ('{"signature": "Lists drives", "severity": 9}', False),
+            # A short word a command and a name share is no name cut short.
+            ("b.exe (process 7) command b.exe /x write...", True),
+            # A name cut short is the name alone, and a word that says nothing is no row.
+            ("Writes into a...: process 84 a.exe, times 7", False),
+            ("r1/sig:4 Writes into a proc... process 84 a.exe", False),
+            ("Writes into a pro\u2026 (process 84, a.exe)", False),
+            ("n/a", False),
+            ("none", False),
+            ("...", False),
         ],
     )
     def test_a_name_told_with_other_words_shows_no_act(self, row: str, stands: bool) -> None:
         why = "" if stands else "the row it copied was not found in ev_0001"
         checked = _checked(SIGNATURES, row)
         assert checked == RowCheck(why, False, ROW_NOT_FOUND if stands else "")
+
+    @pytest.mark.parametrize(
+        "more",
+        [
+            {"process": {"id": 86, "name": "defrag.exe"}},
+            {"target": {"id": 86, "name": "defrag.exe"}},
+            {"values": {"name": "defrag.exe"}},
+        ],
+    )
+    def test_the_name_of_what_it_was_seen_on_is_not_its_own(self, more: Any) -> None:
+        held = {"signature": "Opens", "description": OPENED, **more}
+        entry = _entry("sandbox_signatures", {"indicators": [held]})
+
+        checked = _checked(entry, "defrag.exe (process 86) read the file C:\\Data\\one.txt")
+        assert checked == RowCheck("", False, ROW_NOT_FOUND)
 
     @pytest.mark.parametrize(
         ("row", "found"),
@@ -508,10 +532,25 @@ class TestAMarkOfSomethingLeftOut:
             "b.exe (process 45): Set value (data), \\REGISTRY\\...",
             # Two values end so.
             "b.exe (process 45): Set value (data) ... \\Run\\Updater_one = 1",
+            # A number cut short is not the number.
+            f"reg.exe (process 43\u2026): Set value (data) ...{ENDS}",
+            f"reg.exe (pid 543\u2026): Set value (data) ...{ENDS}",
         ],
     )
     def test_leaves_what_is_written_to_be_one_record_s(self, row: str) -> None:
         assert _checked(WRITES, row) == RowCheck("", False, ROW_NOT_FOUND)
+
+    def test_of_two_values_told_as_far_the_event_is_the_one_told(self) -> None:
+        event = "deletes shadow copies with vssadmin.exe"
+        names = ["deletes shadow copies, as others do", "deletes shadow copies at once"]
+        for row, at in (("deletes shadow copies ...", 0), ("... shadow\\copies\\all", 4)):
+            values = [event, *names] if at == 0 else [f"{v}\\shadow\\copies\\all" for v in "abc"]
+            record = _Record({}, [values[0]], row)
+            told = {record.in_part(at, order)[0] for order in (values, values[::-1])}
+            assert told == {values[0]}, row
+            # Of two that are no event, the same one in every order.
+            told = {record.in_part(at, order)[0] for order in (values[1:], values[:0:-1])}
+            assert len(told) == 1, row
 
     def test_in_a_command_is_read_by_its_beginning(self) -> None:
         for row in (
@@ -564,6 +603,10 @@ class TestACallOfTheIndex:
             '0x401080 calls 0x402000 with "netsh" ... "start", "helper"',
             '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" ... "firewall"',
             '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" on every host',
+            # What the call is given is the row; its places alone say nothing of it.
+            "0x401080 calls 0x402000",
+            "0x401080 calls 0x402000 ...",
+            "0x401080 ... and the list",
         ],
     )
     def test_with_a_part_of_another_is_not(self, row: str) -> None:
@@ -624,3 +667,10 @@ class TestTheCost:
 
         row = "Opens: a.exe: Set value (data) ..." + "\\a/" * 300 + "x"
         assert_scales_grown(build, 20, lambda entry: row_stands(entry, row))
+
+    def test_a_row_of_many_marks_is_read_in_linear_time(self) -> None:
+        def build(size: int) -> tuple[_Record, int]:
+            row = "... a " * (size * 100)
+            return _Record({}, [], row), len(row)
+
+        assert_scales_grown(build, 20, lambda held: held[0].in_part(held[1], ["a value told"]))
