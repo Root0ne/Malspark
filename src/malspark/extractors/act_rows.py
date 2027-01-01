@@ -40,7 +40,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from malspark.core.safe_json import dumps
-from malspark.extractors.told_rows import records_in, tells_a_record
+from malspark.extractors.told_rows import records_in, tells_a_line, tells_a_record
 from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     answer_not_shown,
@@ -88,6 +88,11 @@ class RowCheck(NamedTuple):
     refused: str = ""
     found: bool = True
     note: str = ""
+
+
+def row_not_found(entry_id: str) -> str:
+    """Why a row does not stand that the check did not find, which is all it knows of it."""
+    return f"the row it copied was not found in {entry_id}"
 
 
 def refusal_finding(checked: RowCheck) -> Violation:
@@ -881,6 +886,8 @@ class _Shown(NamedTuple):
     ``signatures``: its rows are a sandbox's signatures or a rule's matches.
     ``matched``: its ``events`` are the values a rule matched in the fields of an
     event, so a field that gives one states it, one that names a process too.
+    ``calls``: the calls of the code a function index states with the texts each is handed,
+    told as the analysts are told them: such a row is a line of the code.
     ``named`` is what the entry is, for the reader.
     """
 
@@ -894,6 +901,7 @@ class _Shown(NamedTuple):
     note: str = ROW_KIND_UNREAD
     signatures: bool = False
     matched: bool = False
+    calls: tuple[str, ...] = ()
     code: bool = False
     named: str = _NO_EVENT
 
@@ -974,6 +982,8 @@ def shown_by(entry: Any, text: str) -> _Shown:
     act; where the check cannot settle what an entry is, a row of it stands and
     says so. Linear in the text.
     """
+    from malspark.agents.listing_notes import lists_told
+    from malspark.analysis.program_map import INDEX_KIND, answer_map
     from malspark.core.builtin_declarations import UNREAD_KINDS
     from malspark.core.declared_reading import facts_of
     from malspark.core.undeclared_tools import (
@@ -1021,6 +1031,8 @@ def shown_by(entry: Any, text: str) -> _Shown:
         if "signature" in str(section or "").lower():
             return _Shown(events=tuple(_signature_events(data)), signatures=True)
     shown = _undeclared_shown(entry, text, data)
+    if kind == INDEX_KIND:
+        return shown._replace(calls=tuple(lists_told(answer_map(_id_of(entry), data))))
     return shown._replace(note=ROW_OF_THE_FILE) if kind in _FILE_KINDS else shown
 
 
@@ -1198,6 +1210,8 @@ class ActRows:
             return RowCheck(f"it copied no row of {entry_id}", False)
         shown = self._of(entry_id)
         quoted = _Quoted(row)
+        if tells_a_line(quoted.text, shown.calls):
+            return RowCheck()
         no_event = f"the row it quoted of {entry_id} states no event of the run"
         if not self._finds(entry_id, quoted):
             if self._tells(entry_id, quoted):
@@ -1206,7 +1220,7 @@ class ActRows:
                 return RowCheck("", False, ROW_SHORTENED)
             if shown.lenient:
                 return RowCheck("", False, ROW_NOT_FOUND)
-            return RowCheck(f"the row it quoted is not in {entry_id}", False)
+            return RowCheck(row_not_found(entry_id), False)
         if (
             shown.any_row
             or quoted.states(shown.events)

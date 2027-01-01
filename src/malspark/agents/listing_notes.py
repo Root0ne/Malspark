@@ -487,6 +487,15 @@ def _list_words(one: HandedList, name: str, whole: bool) -> str:
     return f"{said} ({', '.join(left)})" if left else said
 
 
+def lists_told(held: ProgramMap) -> Iterator[str]:
+    """Each list of texts the code hands to a call, as a note says it beside a listing: what is
+    called by its address alone, and with its name."""
+    for one in held.lists:
+        name = held.name_at(one.callee) if one.callee is not None and not one.through else ""
+        for said in dict.fromkeys((one.name, one.name or name)):
+            yield f"{hex(one.call)} {_list_words(one, said, True)}"
+
+
 def _opening(text: str) -> str:
     """How C code writes the start of a text, its quote with it; nothing for a very short one."""
     if len(text) < _OPENING_FLOOR:

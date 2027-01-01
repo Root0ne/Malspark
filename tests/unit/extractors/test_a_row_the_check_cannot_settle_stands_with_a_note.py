@@ -378,7 +378,7 @@ class TestWhatTheJudgeWasShown:
             {"indicators": [{**self.MARK, "description": "x y z"}]}, "sandbox_signatures"
         )
 
-        assert _check(entry, self.MARK).refused == "the row it quoted is not in ev_0001"
+        assert _check(entry, self.MARK).refused == "the row it copied was not found in ev_0001"
 
 
 def _item(kind: str, **fields: Any) -> dict[str, Any]:
@@ -495,7 +495,7 @@ class TestASmallChangeInTheCopy:
     def test_the_pieces_of_a_cut_row_stand_in_one_row(self, row: str) -> None:
         entry = _entry(self.HELD, "sandbox_signatures")
 
-        assert _check(entry, row).refused == "the row it quoted is not in ev_0001"
+        assert _check(entry, row).refused == "the row it copied was not found in ev_0001"
 
     @pytest.mark.parametrize("flag", ['"started": true', '"exit_code": 0', '"marked": false'])
     def test_a_copy_with_a_lost_escape_and_a_flag_is_found(self, flag: str) -> None:

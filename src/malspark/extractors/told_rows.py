@@ -15,7 +15,13 @@ character to its last as parts of one record:
 - the process that acted by its number, or by the sample's tree, never straight
   behind what the act was done on, which it would seem to number; and its
   parent by a number that is called one, never with a program behind it;
-- and between two parts a space, a comma, a colon, a bracket.
+- and between two parts a space, a comma, a colon, a bracket, or the mark of
+  something left out ("...").
+
+Such a mark may stand in a text or in a field's value too: in front of it the
+value is told by its beginning, up to a whole word, and behind it by its end,
+from a separator of a path or a key on. What is written of the value is as long
+as an event has to be, and no other record the row fits has another value there.
 
 The row is told of the record where every part is read and every text of the
 record's event is among them. A record that names a target, or two programs, is
@@ -36,8 +42,10 @@ LEAST_TOLD_CHARS = 12
 
 _BACKSLASHES_RE = re.compile(r"\\{2,}")
 _QUOTES_RE = re.compile("\\\\?[\"'`\u2018\u2019\u201c\u201d]")
+# The mark of something left out.
+_LEFT_OUT_RE = re.compile(r"\.{3,}|\u2026")
 # What may stand between two parts.
-_BETWEEN_RE = re.compile(r"(?:[ ,;:=()\[\]]|\.(?= |$)|\bindicator\b)*")
+_BETWEEN_RE = re.compile(rf"(?:[ ,;:=()\[\]]|{_LEFT_OUT_RE.pattern}|\.(?= |$)|\bindicator\b)*")
 _NAMED_RE = re.compile(r" ?[:=] ?| ")
 # The process that acted by its number: a pid, the one inside the guest, or the sandbox's own;
 # and its parent by a number, behind which a program is the parent's but in a list of fields.
@@ -98,6 +106,7 @@ class _Record:
 
     def __init__(self, record: Mapping[str, Any], events: Collection[str], row: str):
         self.row = row
+        self.marks = [mark.span() for mark in _LEFT_OUT_RE.finditer(row)]
         self.events = events
         self.texts: set[str] = set()
         self.programs: set[str] = set()
@@ -174,7 +183,30 @@ class _Record:
             self.fields.setdefault(key, set()).update(in_row)
 
     def _in_the_row(self, values: Collection[str]) -> set[str]:
-        return {value for value in values if value and value in self.row}
+        """The ``values`` the row holds, and every one where the row may tell it in part."""
+        return {value for value in values if value and (self.marks or value in self.row)}
+
+    def in_part(self, at: int, values: Iterable[str]) -> tuple[str, int]:
+        """Which of ``values`` the row tells from ``at`` on with a part left out at a mark, by
+        its beginning, its end or both, and where that ends; or nothing."""
+        row = self.row
+        start, behind = next((mark for mark in self.marks if mark[0] >= at), (at, at))
+        begun = row[at:start].rstrip(" ,;([")
+        # The end of a value begins behind the mark, or at ``at`` where a mark stands before it.
+        behind += len(row[behind:]) - len(row[behind:].lstrip(" )]"))
+        is_behind = any(end <= at and not row[end:at].strip(" )]") for _start, end in self.marks)
+        found = ("", at)
+        for value in values:
+            left = value[len(begun) :]
+            whole_word = not (begun[-1:].isalnum() and left[:1].isalnum())
+            if start < behind and value.startswith(begun) and whole_word:
+                end = _end_told(row, behind, left)
+                if len(begun) + len(end) >= LEAST_TOLD_CHARS:
+                    to = behind + len(end) if end else at + len(begun)
+                    found = max(found, (value, to), key=lambda one: one[1])
+            if is_behind and len(end := _end_told(row, at, value)) >= LEAST_TOLD_CHARS:
+                found = max(found, (value, at + len(end)), key=lambda one: one[1])
+        return found
 
 
 def _values(fields: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
@@ -192,7 +224,9 @@ def _lowered(fields: Mapping[str, Any]) -> dict[str, Any]:
 def _ends(row: str, at: int) -> bool:
     """Whether a part that ends at ``at`` ends there whole and is no piece of a longer one."""
     after = row[at : at + 1]
-    return not after or after in " ,;=()[]" or (after in ".:" and row[at + 1 : at + 2] in ("", " "))
+    if not after or after in " ,;=()[]" or _LEFT_OUT_RE.match(row, at):
+        return True
+    return after in ".:" and row[at + 1 : at + 2] in ("", " ")
 
 
 def _longest(row: str, at: int, values: Iterable[str]) -> str:
@@ -201,15 +235,26 @@ def _longest(row: str, at: int, values: Iterable[str]) -> str:
     return max(whole, key=len, default="")
 
 
-def _tells(row: str, record: Mapping[str, Any], events: Collection[str]) -> bool:
+def _end_told(row: str, at: int, value: str) -> str:
+    """The longest end of ``value``, from a separator of a path or a key on, whole at ``at``."""
+    if row[at : at + 4] not in value:
+        return ""
+    last = value[-(len(row) - at) - 1 :]
+    begins = (m.start() + n for m in re.finditer(r"[\\/]", last) for n in (0, 1))
+    return _longest(row, at, (last[begin:] for begin in begins if begin < len(last)))
+
+
+def _tells(row: str, record: Mapping[str, Any], events: Collection[str]) -> frozenset[str] | None:
+    """The values ``row`` tells in part where it is ``record`` told in words, else ``None``."""
     said = {_plain(event) for event in events} - {""}
-    if sum(map(len, said)) < LEAST_TOLD_CHARS or not all(event in row for event in said):
-        return False
-    if _names_two(record):
-        return False
+    if sum(map(len, said)) < LEAST_TOLD_CHARS or _names_two(record):
+        return None
+    if not (_LEFT_OUT_RE.search(row) or all(event in row for event in said)):
+        return None
     held = _Record(record, said, row)
     trees = [_TREES[tree] for tree in held.trees if tree in _TREES]
     told: set[str] = set()
+    in_part: set[str] = set()
     # What the part read last was, where what stands behind it would be read as its own: what
     # the act was done on, a parent's number outside a list, another field of the event.
     last, numbered = "", False
@@ -220,6 +265,9 @@ def _tells(row: str, record: Mapping[str, Any], events: Collection[str]) -> bool
         at, kind = begins, ""
         if part := _longest(row, at, held.texts):
             at, refused = at + len(part), last == _PARENT
+        elif (found := held.in_part(at, held.texts))[0]:
+            (part, at), refused = found, last == _PARENT
+            in_part.add(part)
         elif m := _PARENT_RE.match(row, at):
             at, refused = m.end(), bool(last) or m["number"] not in held.parents
             kind = "" if m["field"] and m["listed"] else _PARENT
@@ -231,14 +279,17 @@ def _tells(row: str, record: Mapping[str, Any], events: Collection[str]) -> bool
         elif part := _longest(row, at, trees):
             at, refused = at + len(part), bool(last)
         else:
-            name, part, at = _named(row, at, held.fields)
+            name, part, at, whole = _named(held, at)
+            in_part |= set() if whole else {part}
             refused = not part or (last == _PARENT and not numbered)
             kind = _FIELD if name in held.aside else ""
         if refused:
-            return False
+            return None
         told.add(part)
         last = _OBJECT if part in held.objects else kind
-    return all(any(event in part for part in told) for event in said)
+    return (
+        frozenset(in_part) if all(any(event in part for part in told) for event in said) else None
+    )
 
 
 def _names_two(record: Mapping[str, Any]) -> bool:
@@ -259,15 +310,51 @@ def _behind(row: str, at: int) -> int:
     return between.end() if between else at
 
 
-def _named(row: str, at: int, fields: Mapping[str, Collection[str]]) -> tuple[str, str, int]:
-    """The field ``row`` names at ``at``, its value and where that ends, or nothing."""
-    name = max((n for n in fields if n and row.startswith(n, at)), key=len, default="")
-    behind = _NAMED_RE.match(row, at + len(name)) if name else None
-    value = _longest(row, behind.end(), fields[name]) if behind else ""
-    return name, value, behind.end() + len(value) if behind else at
+def _named(held: _Record, at: int) -> tuple[str, str, int, bool]:
+    """The field the row names at ``at``, its value, where that ends and whether it is told
+    whole, or nothing."""
+    name = max((n for n in held.fields if n and held.row.startswith(n, at)), key=len, default="")
+    behind = _NAMED_RE.match(held.row, at + len(name)) if name else None
+    if behind is None:
+        return name, "", at, True
+    if value := _longest(held.row, behind.end(), held.fields[name]):
+        return name, value, behind.end() + len(value), True
+    return name, *held.in_part(behind.end(), held.fields[name]), False
+
+
+def tells_a_line(row: str, lines: Iterable[str]) -> bool:
+    """Whether ``row`` names one of ``lines`` by its first word, a place in the code, and every
+    part of the row its marks leave stands there whole and in order."""
+    said = _plain(row)
+    parts = [part.strip(" ,;") for part in _LEFT_OUT_RE.split(said)]
+    parts = [part for part in parts if part]
+    return sum(map(len, parts)) >= LEAST_TOLD_CHARS and any(
+        _in_order(parts, _plain(line)) for line in lines if line.partition(" ")[0] in said
+    )
+
+
+def _in_order(parts: Iterable[str], line: str) -> bool:
+    at = 0
+    for part in parts:
+        while (at := line.find(part, at)) >= 0:
+            around = line[at - 1 : at] + line[at + len(part) : at + len(part) + 1]
+            if not around.strip(" ,;()"):
+                break
+            at += 1
+        if at < 0:
+            return False
+        at += len(part)
+    return True
 
 
 def tells_a_record(row: str, records: Iterable[tuple[Mapping[str, Any], Collection[str]]]) -> bool:
     """Whether ``row`` is one of ``records`` told in words, each given with its event's texts."""
     said = _plain(row)
-    return any(_tells(said, record, events) for record, events in records)
+    in_part: set[frozenset[str]] = set()
+    for record, events in records:
+        told = _tells(said, record, events)
+        if told is not None and not told:
+            return True
+        in_part |= {told} if told else set()
+    # Told in part of two records with different values, it does not say which is meant.
+    return len(in_part) == 1

@@ -272,7 +272,7 @@ class TestAMap:
         assert CHECKED not in published
         assert cells[CHECKED].not_published == (
             "the judge mapped it and named no row that shows the act "
-            "(the row it quoted is not in ev_0003)"
+            "(the row it copied was not found in ev_0003)"
         )
         assert "copied it: `SendEverything(host);`" in MarkdownRenderer().render(report)
 

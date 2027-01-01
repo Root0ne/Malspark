@@ -15,10 +15,10 @@ from typing import Any
 import pytest
 
 from malspark.core.declared_reading import facts_record
-from malspark.extractors.act_rows import ActRows, RowCheck, row_stands
+from malspark.extractors.act_rows import ActRows, ReadCode, RowCheck, row_stands
 from malspark.extractors.told_rows import tells_a_record
 from malspark.schemas.evidence import LedgerEntry
-from malspark.schemas.isr_models import ROW_NOT_FOUND
+from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND
 from tests.linear_cost import assert_scales_grown
 
 EVENT = "cmd.exe /c vssadmin delete shadows /all"
@@ -423,6 +423,148 @@ class TestASignaturesEvent:
         assert _checked(entry, f"Starts a tool, on {EVENT}, blocked") != RowCheck()
 
 
+SHARES = "\\REGISTRY\\MACHINE\\SYSTEM\\Services\\Server\\Parameters\\NullShares = 73796e63"
+PICTURE = '\\REGISTRY\\USER\\S-1-5-21-7\\Control Panel\\Desktop\\Wallpaper = "C:\\\\d\\\\new.bmp"'
+ENDS = "\\Server\\Parameters\\NullShares = 73796e63"
+
+
+def _set(number: int, image: str, value: str, said: str = "Set value (data)") -> dict[str, Any]:
+    actor = {"id": str(number), "guest_pid": f"5{number}", "image": image}
+    actor["sample_process_tree"] = True  # type: ignore[assignment]
+    return {"signature": "Opens", "description": said, "values": {"ioc": value}, "process": actor}
+
+
+WRITES = _entry(
+    "sandbox_signatures",
+    {
+        "indicators": [
+            _set(43, "reg.exe", SHARES),
+            _set(44, "a.exe", PICTURE, "Set value (str)"),
+            _set(45, "b.exe", "\\REGISTRY\\MACHINE\\SOFTWARE\\Run\\Updater_one = 1"),
+            _set(45, "b.exe", "\\REGISTRY\\USER\\SOFTWARE\\Run\\Updater_one = 1"),
+        ]
+    },
+)
+
+
+class TestAMarkOfSomethingLeftOut:
+    @pytest.mark.parametrize(
+        "row",
+        [
+            f"Opens: reg.exe (process 43, pid 543): Set value (data) ... {SHARES}",
+            f"Opens: reg.exe (process 43) [...] Set value (data) (\u2026) {SHARES}",
+            f"reg.exe (process 43): Set value (data) ...{ENDS}",
+            f"reg.exe (process 43): Set value (data) ... {ENDS[1:]}",
+            f"reg.exe (process 43): Set value (data), ioc: ...{ENDS}",
+            f"reg.exe (process 43): Set value (data), \\REGISTRY\\MACHINE\\...{ENDS}",
+            "reg.exe (process 43): Set value (data), \\REGISTRY\\MACHINE\\SYSTEM\\...",
+            "a.exe (process 44, sample_process_tree true): Set value (str) ... "
+            'Wallpaper = "C:\\d\\new.bmp"',
+        ],
+    )
+    def test_is_read_as_that(self, row: str) -> None:
+        assert _checked(WRITES, row) == RowCheck()
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            f"b.exe (process 43): Set value (data) ...{ENDS}",
+            f"reg.exe (process 44): Set value (data) ...{ENDS}",
+            f"reg.exe (process 43): Set value (str) ...{ENDS}",
+            "reg.exe (process 43): Set value (data) ... \\Parameters\\OtherShares = 73796e63",
+            "reg.exe (process 43): Set value (data) ... \\Parameters\\NullShares = 7379",
+            "reg.exe (process 43): Set value (data) ... Shares = 73796e63",
+            "reg.exe (process 43): Set value (data) ... \\Parameters\\NullSha",
+            f"reg.exe (process 43): Set value (data), \\REGISTRY\\USER\\...{ENDS}",
+            "reg.exe (process 43): Set value (data), \\REGISTRY\\MACHINE\\SYST ...",
+            f"reg.exe (process 43): Set value (data) ... never written ... {ENDS}",
+            "reg.exe (process 43): Set value (data) ...",
+            "reg.exe (process 43) ... \\Server\\Parameters\\NullShares = 73796e63",
+            "Opens ... reg.exe (process 43)",
+            # Too short to say which value is meant.
+            "b.exe (process 45): Set value (data), \\REGISTRY\\...",
+            # Two values end so.
+            "b.exe (process 45): Set value (data) ... \\Run\\Updater_one = 1",
+        ],
+    )
+    def test_leaves_what_is_written_to_be_one_record_s(self, row: str) -> None:
+        refused = _checked(WRITES, row).refused
+        assert refused == "the row it copied was not found in ev_0001"
+
+    def test_in_a_command_is_read_by_its_beginning(self) -> None:
+        for row in (
+            "pid 12, ppid 4, command_line: cmd.exe /c vssadmin ...",
+            "cmd.exe /c vssadmin delete... (pid 12, parent pid 4)",
+        ):
+            assert _checked(PROCESSES, row) == RowCheck()
+        for row in (
+            "pid 93, command_line: cmd.exe /c vssadmin ...",
+            "pid 12, command_line: cmd.exe /c vssadm...",
+            "pid 12, command_line: cmd.exe ...",
+            "pid 12, command_line: ... shadows /all",
+            "pid 12, command_line: cmd.exe /c vssadmin ... /quiet",
+        ):
+            assert _checked(PROCESSES, row).note == ROW_NOT_FOUND, row
+
+
+class TestACallOfTheIndex:
+    TEXTS = ("firewall", "set", "group=Found Things", "enable=Yes")
+
+    def _index(self) -> LedgerEntry:
+        calls = [
+            {"at": at, "callee": "0x402000", "before": [name], "entries": len(items)}
+            | {"items": list(items)}
+            for at, name, items in (
+                ("0x401080", "netsh", self.TEXTS),
+                ("0x4010c0", "sc", ("start", "helper")),
+            )
+        ]
+        row = {"function": "0x401000", "name": "main.run", "text_lists": calls}
+        held = {"image_base": "0x400000", "rows": [row]}
+        return _entry("function_index", held).model_copy(
+            update={"facts": facts_record("static", "function_index")}
+        )
+
+    def test_is_found_as_the_analysts_are_told_it(self) -> None:
+        whole = ", ".join(f'"{text}"' for text in self.TEXTS)
+        for row in (
+            f'0x401080 calls 0x402000 with "netsh" and the list {whole}',
+            '0x401080 calls 0x402000 with "netsh" ... "group=Found Things", "enable=Yes"',
+            '0x401080 ... "netsh" \u2026 "enable=Yes"',
+        ):
+            assert _checked(self._index(), row) == RowCheck(), row
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            '0x4010c0 calls 0x402000 with "netsh" ... "enable=Yes"',
+            '0x401080 calls 0x402000 with "net" ... "enable=Yes"',
+            '0x401080 calls 0x402000 with "netsh" ... "start", "helper"',
+            '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" ... "firewall"',
+            '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" on every host',
+        ],
+    )
+    def test_with_a_part_of_another_is_not(self, row: str) -> None:
+        assert _checked(self._index(), row).note == ROW_NOT_FOUND
+
+    def test_its_texts_alone_name_no_call(self) -> None:
+        for row in ('"netsh" ... "enable=Yes"', "group=Found Things"):
+            assert _checked(self._index(), row).note == ROW_KIND_UNREAD
+
+    def test_is_cited_where_the_row_was_given_as_another_entry_s(self) -> None:
+        code = LedgerEntry(
+            id="ev_0002",
+            tool="decompile_function",
+            output="void FUN_00401000(void)\n{\n  FUN_00402000(&DAT_00409000,5);\n}\n",
+            agent="reverser",
+        )
+        ledger = [self._index(), code]
+        row = '0x401080 calls 0x402000 with "netsh" ... "enable=Yes"'
+
+        found = ActRows(ledger).elsewhere("ev_0002", row, ["ev_0001"], ReadCode(ledger))
+        assert found == "ev_0001"
+
+
 class TestTheCost:
     def test_a_command_of_backslashes_stays_linear(self) -> None:
         def build(size: int) -> tuple[str, list[tuple[dict[str, Any], list[str]]]]:
@@ -448,4 +590,15 @@ class TestTheCost:
             return _entry("sandbox_signatures", {"indicators": rows})
 
         row = "S: a.exe (process 999999): writes into a file"
+        assert_scales_grown(build, 20, lambda entry: row_stands(entry, row))
+
+    def test_a_shortened_row_is_found_in_linear_time(self) -> None:
+        def build(size: int) -> LedgerEntry:
+            value = "\\a/" * 400
+            return _entry(
+                "sandbox_signatures",
+                {"indicators": [_set(n, "a.exe", f"{value}{n}") for n in range(size * 2)]},
+            )
+
+        row = "Opens: a.exe: Set value (data) ..." + "\\a/" * 300 + "x"
         assert_scales_grown(build, 20, lambda entry: row_stands(entry, row))

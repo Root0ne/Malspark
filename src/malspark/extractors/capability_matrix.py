@@ -61,6 +61,7 @@ from malspark.extractors.act_rows import (
     ReadCode,
     RowCheck,
     refusal_finding,
+    row_not_found,
 )
 from malspark.pipeline.evidence_summary import asserting_entries
 from malspark.reporting.export_gate import TECHNIQUE_WITHOUT_A_SOURCE, names_nothing
@@ -2259,7 +2260,7 @@ class _NamedRows:
             and not self._rows.holds_every_line(given, decision.row)
         )
         if decision.decision == "map" and missing:
-            checked = RowCheck(f"the row it quoted is not in {given}", False)
+            checked = RowCheck(row_not_found(given), False)
         if checked.refused:
             found = refusal_finding(checked)
             return {"declined_by_check": found.code, "check_finding": found.message}
