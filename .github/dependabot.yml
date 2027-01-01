@@ -6,7 +6,9 @@
 # Each pull request starts every check, and they all come on one morning: at
 # most three are open for one ecosystem. The limit is an entry's own, so the
 # three npm entries have one each. The next update is offered once one is
-# merged or closed. Dependabot reads this file on the default branch only.
+# merged or closed, so a major that cannot be taken gets an ignore line below
+# instead of staying open: open, it holds back the directory's other updates.
+# Dependabot reads this file on the default branch only.
 version: 2
 updates:
   - package-ecosystem: "uv"

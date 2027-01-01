@@ -199,7 +199,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $paths = "$env:RUNNER_TEMP/shard-paths"
-          uv run python scripts/ci/shard_map.py --suite windows --shard $env:SHARD > $paths
+          uv run python -X utf8 scripts/ci/shard_map.py --suite windows --shard $env:SHARD > $paths
           # pytest given no path would run its whole test path.
           if (-not (Get-Item $paths).Length) { throw "the shard names no path" }
           # By a file: the paths are longer than a command line may be.

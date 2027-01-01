@@ -4,8 +4,8 @@ name: macOS Tests
 # all five for about half an hour: on every pull request it was the last check
 # to end, and pull requests close together waited for each other. So it tests
 # what was merged, on each push to dev, and a promotion before its merge. On a
-# pull request against dev the install job of platforms.yml is what runs on
-# macOS.
+# pull request against any other branch the install job of platforms.yml is
+# what runs on macOS.
 on:
   push:
     branches: ["main", "dev"]
