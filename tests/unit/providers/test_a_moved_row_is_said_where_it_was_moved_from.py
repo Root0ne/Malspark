@@ -12,7 +12,11 @@ from __future__ import annotations
 from typing import Any
 
 from malspark.analysis.sandbox_sections import section_index
-from malspark.pipeline.triage_pack import _sandbox_sections, _sandbox_signatures
+from malspark.pipeline.triage_pack import (
+    SERVICE_S_NAMES,
+    _sandbox_sections,
+    _sandbox_signatures,
+)
 from malspark.providers.sandbox_tools import (
     sandbox_channels,
     sandbox_items,
@@ -123,7 +127,7 @@ def test_nothing_moved_answers_as_before() -> None:
     assert MOVED_KEY not in sandbox_report_section(document, "signatures")
     assert MOVED_KEY not in section_index(document, BY)["sections"]["signatures"]
     kept = {"signatures": [{"name": "any"}]}
-    assert _sandbox_signatures(sandbox_signatures(kept)) == "1 signatures (any)"
+    assert _sandbox_signatures(sandbox_signatures(kept)) == f"1 signatures{SERVICE_S_NAMES} (any)"
 
 
 def test_rows_without_the_platform_s_mark_are_no_move() -> None:

@@ -562,7 +562,15 @@ class TestEveryBound:
         assert 1 < len(listed) < 20 and {one["signature"] for one in listed} == {"short"}
         assert answer["indicators_left_out"] == [
             {"signature": "long", "left_out": 1, "offset": 0},
-            {"signature": "short", "left_out": 20 - len(listed), "offset": len(listed)},
+            {
+                "signature": "short",
+                "left_out": 20 - len(listed),
+                "offset": len(listed),
+                "kinds": [
+                    "p0.exe (not placed by the report) ×20: s0 ×1; s1 ×1; s2 ×1; s3 ×1; "
+                    "16 more acts ×16"
+                ],
+            },
         ]
 
     def test_where_nothing_is_left_out_no_read_line_is_kept(self) -> None:

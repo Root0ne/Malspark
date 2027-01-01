@@ -6434,15 +6434,29 @@ LAUNCHER_S_SIGNATURE = "a signature of the platform's launcher, not in the count
 
 
 def _signature_indicators(
-    name: str, held: list[dict[str, Any]], left_out: Any, launcher: bool = False
+    name: str,
+    held: list[dict[str, Any]],
+    left_out: Any,
+    launcher: bool = False,
+    kinds: Sequence[str] = (),
 ) -> str:
     """A signature's indicators as its entry holds them, how many of the report's before them.
 
     An indicator the report repeats is counted as often as the report states it.
     ``launcher``: the entry's rows, and so the line's count, hold no such
-    signature, and it is the generated launcher's.
+    signature, and it is the generated launcher's. ``kinds`` are what the entry says of
+    all the signature's rows where it leaves some out (``SignatureIndicators.kinds``):
+    they stand in place of the rows, and the first row it holds after them.
     """
     head = _detail().list_head
+    if kinds and head != 0:
+        in_entry = _times_stated(held)
+        total = in_entry + (left_out if isinstance(left_out, int) else 0)
+        text = f"{_sample(name)}, {_n(total)} rows: {_names(map(_sample, kinds), what='kinds')}"
+        if not held:
+            return f"{text}; none of them in this entry"
+        first = "; the first" if len(held) > 1 or in_entry < total else ""
+        return f"{text}; {_n(in_entry)} in this entry{first}: {_indicator(held[0])}"
     shown = held if head is None else held[:head]
     in_entry = _times_stated(held)
     beyond = left_out if isinstance(left_out, int) and not isinstance(left_out, bool) else 0
@@ -6473,9 +6487,14 @@ def _indicator_groups(data: dict[str, Any]) -> list[tuple[str, bool]]:
         if isinstance(item, dict):
             groups.setdefault(str(item.get("signature") or ""), []).append(item)
     left: dict[str, Any] = {}
+    kinds: dict[str, list[str]] = {}
     for rest in data.get("indicators_left_out") or []:
         if isinstance(rest, dict):
-            left[str(rest.get("signature") or "")] = rest.get("left_out")
+            name = str(rest.get("signature") or "")
+            left[name] = rest.get("left_out")
+            if isinstance(told := rest.get(sandbox_tools.INDICATOR_KINDS_KEY), list) and told:
+                kinds[name] = [str(one) for one in told]
+                groups.setdefault(name, [])
     rows = [row for row in data.get("signatures") or [] if isinstance(row, dict)]
     counted = {str(row.get("name") or "") for row in rows}
     # A page of the rows, or part of the indicators, does not settle whose it is.
@@ -6487,10 +6506,11 @@ def _indicator_groups(data: dict[str, Any]) -> list[tuple[str, bool]]:
                 held,
                 left.get(name),
                 whole and name not in counted and not left.get(name) and _of_the_launcher(held),
+                kinds.get(name, ()),
             ),
             any(
                 item.get("values") and not (item.get("event") or item.get("description"))
-                for item in held[: _detail().list_head]
+                for item in held[: 1 if name in kinds else _detail().list_head]
             ),
         )
         for name, held in groups.items()
@@ -6596,22 +6616,35 @@ def _indicators_not_listed(data: dict[str, Any]) -> str:
     )
 
 
+# Said of the signatures' names: a family's name among them is the service's word too.
+SERVICE_S_NAMES = ", each by the name the sandbox service gives it, a family's too"
+
+
+def _acted_by(data: Mapping[str, Any], name: str) -> str:
+    """``by wmic.exe ×8, ``: which images acted in a signature's rows, as the entry states them."""
+    acted = data.get(sandbox_tools.ACTED_BY_KEY)
+    said = acted.get(name) if isinstance(acted, Mapping) else None
+    return f"by {_sample(said)}, " if said else ""
+
+
 def _sandbox_signatures(data: dict[str, Any]) -> str:
     """The signatures' count and names, then each one's indicators in the room it is given."""
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
     names = [str(r.get("name") or "") for r in rows]
     names = [
-        f"{name} (outside the sample's process tree)"
+        f"{name} ({_acted_by(data, name)}outside the sample's process tree)"
         if name and r.get(SAMPLE_TREE_KEY) is False
         else f"{name} ({ASKED_BY_THE_LAUNCH})"
         if name and r.get(WHOSE_ACT_KEY) == ASKED_BY_THE_LAUNCH
         else f"{name} (names no process)"
         if name and r.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED
+        else f"{name} ({_acted_by(data, name).removesuffix(', ')})"
+        if name and _acted_by(data, name)
         else name
         for name, r in zip(names, rows, strict=True)
     ]
     text = f"{len(rows)} signatures"
-    text = f"{text} ({_names(names)})" if names else text
+    text = f"{text}{SERVICE_S_NAMES if rows else ''} ({_names(names)})" if names else text
     moved = _moved_words(data)
     if moved:
         text += f"; {moved}"
