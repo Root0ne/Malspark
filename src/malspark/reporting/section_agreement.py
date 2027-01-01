@@ -1058,7 +1058,7 @@ def passages_of(
     said on ``degradations`` where given.
     """
     from malspark.reporting.call_bindings import binding_words
-    from malspark.reporting.composer import COMPOSED_SECTIONS
+    from malspark.reporting.composer import REPORT_SECTIONS
     from malspark.reporting.evidence_bundles import reads_code, sandbox_start_line
     from malspark.reporting.judge_decision import judge_decision
 
@@ -1103,7 +1103,7 @@ def passages_of(
     ta = report.technical_analysis
     coded: list[Passage] = []
     uncoded: list[Passage] = []
-    for section in COMPOSED_SECTIONS:
+    for section in REPORT_SECTIONS:
         sub = getattr(ta, section, None) if ta is not None else None
         if not isinstance(sub, TechnicalSubsection) or not sub.body.strip():
             continue

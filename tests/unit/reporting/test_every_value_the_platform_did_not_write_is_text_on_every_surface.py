@@ -166,6 +166,7 @@ PROVENANCE: list[tuple[str, str]] = [
             "verdict_not_assessed",
             "verdict_not_given",
             "verdict_grounds",
+            r"subject_sections\[\]\.(open\[\]|steps\[\]\.text)",
             "conclusion",
             r"persistence\[\]\.(evidence_ref|technique_id)",
         )
@@ -230,6 +231,7 @@ BODY_PROSE = frozenset(
         "report.claims_not_discussed[].evidence_ref",
         "report.capability_matrix[].statements[]",
         "report.question_answers[].open_questions[]",
+        "report.subject_sections[].open[]",
     }
 )
 
@@ -1029,6 +1031,9 @@ def _surfaces(report: MalwareReport) -> dict[str, str]:
 NOT_PRINTED = frozenset(
     f"report.{place}"
     for place in (
+        # The text printed is the section's own; of this record only what is open is printed.
+        "subject_sections[].left_out[]",
+        "subject_sections[].shown[]",
         "bound_values[].role",
         "capability_matrix[].domain",
         "capability_matrix[].evidence_ids[]",

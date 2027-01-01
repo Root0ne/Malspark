@@ -106,6 +106,26 @@ def _copy_run(tmp_path: Path, **edits: Callable[[dict[str, Any]], None]) -> Path
     return target
 
 
+def test_an_owned_section_is_read_where_it_is_written_and_missed_nowhere(
+    record: dict[str, Any], tmp_path: Path
+) -> None:
+    def _written(report: dict[str, Any]) -> None:
+        report["technical_analysis"]["lateral_movement"] = {
+            "title": "Lateral Movement",
+            "body": "The sample performs lateral movement: it copies itself to hosts [ev_9999].",
+            "evidence_refs": ["ev_9999"],
+        }
+
+    after = replay_run(read_run(_copy_run(tmp_path, report_json=_written)))["composer"]
+    before = record["composer"]
+    for one in (before, after):
+        assert not {"lateral_movement", "impact"} & set(one["not_written"])
+    read = after["sections"].pop("lateral_movement")
+    # Its citation is checked; no claim has to name what it states from the code.
+    assert read["codes"] == {"report.citation_not_evidence": 1}
+    assert after["sections"] == before["sections"]
+
+
 def test_the_tiny_run_replays_to_its_expected_codes(record: dict[str, Any]) -> None:
     assert record["schema"] == REPLAY_SCHEMA
     assert record["totals"] == EXPECTED_TOTALS

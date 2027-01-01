@@ -2805,7 +2805,9 @@ class _Analyst:
             "string_resolution",
             "persistence_detail",
             "discovery",
+            "lateral_movement",
             "payloads",
+            "impact",
             "encryption_scheme",
             "capabilities_narrative",
             "service_process_kill",
@@ -2818,6 +2820,12 @@ class _Analyst:
             return f"5.{next(number)}"
 
         titled = partial(heading_under, report=report)
+
+        def owned(title: str, sub: TechnicalSubsection | None) -> None:
+            """A subsection printed only where it has a text."""
+            if sub is not None and sub.body.strip():
+                blocks.extend(self._subsection(numbered(), titled(title), [sub], []))
+
         if report.capabilities_narrative:
             body = [self._prose(p) + "\n" for p in report.capabilities_narrative if p.strip()]
             blocks.extend(self._subsection(numbered(), "Overview", [], body))
@@ -2846,12 +2854,14 @@ class _Analyst:
         prose = [ta.discovery] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or commands:
             blocks.extend(self._subsection(numbered(), titled("Discovery"), prose, commands))
+        owned("Lateral movement", ta.lateral_movement if ta else None)
         payloads = self._payloads()
         prose = [ta.payloads] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or payloads:
             blocks.extend(
                 self._subsection(numbered(), titled("Payloads and dropped files"), prose, payloads)
             )
+        owned("Impact", ta.impact if ta else None)
         if ta is not None or report.extracted:
             ransomware = _states_ransomware(report)
             told = ta or TechnicalAnalysis()

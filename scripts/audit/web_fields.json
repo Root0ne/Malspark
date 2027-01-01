@@ -58,6 +58,8 @@
     {"path": "report:malware_report.technical_analysis.persistence_detail.body", "ref": "components/analysis/reportProse.ts:182"},
     {"path": "report:malware_report.technical_analysis.message_packet_structure.body", "ref": "components/analysis/reportProse.ts:182"},
     {"path": "report:malware_report.technical_analysis.evasion_antiforensics.body", "ref": "components/analysis/reportProse.ts:182"},
+    {"path": "report:malware_report.technical_analysis.lateral_movement.body", "ref": "components/analysis/reportProse.ts:182"},
+    {"path": "report:malware_report.technical_analysis.impact.body", "ref": "components/analysis/reportProse.ts:182"},
     {"path": "report:malware_report.c2_channels[].name", "ref": "components/analysis/TechnicalAnalysisPanel.tsx:181"},
     {"path": "report:malware_report.c2_channels[].endpoints[]", "ref": "components/analysis/TechnicalAnalysisPanel.tsx:181"},
     {"path": "report:malware_report.dynamic.unavailable[]", "ref": "components/analysis/tabs/DynamicContent.tsx:175"},

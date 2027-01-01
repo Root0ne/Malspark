@@ -578,6 +578,14 @@ COMPOSED_SECTIONS: tuple[str, ...] = (
     *ANALYST_SECTIONS,
 )
 
+# The prose sections that stand in the finished report and are not written by ``compose``.
+OWNED_SECTIONS: dict[str, str] = {
+    "lateral_movement": "Lateral Movement",
+    "impact": "Impact",
+}
+# Every section a reader of the finished report looks for.
+REPORT_SECTIONS: tuple[str, ...] = (*COMPOSED_SECTIONS, *OWNED_SECTIONS)
+
 # One example answer per section shape, shown under the object the answer has
 # to be. The object alone names the keys; the example shows what goes in them
 # — an ordered list with its marks, a value with how it was obtained — which a

@@ -390,7 +390,12 @@ SECTION_5_PROSE: dict[str, tuple[str, ...]] = {
     "5.5": ("discovery",),
     "5.7": ("command_and_control", "message_packet_structure"),
     "5.8": ("payloads",),
+    "5.10": ("lateral_movement",),
+    "5.11": ("impact",),
 }
+# The subsections printed only where they have a text, by number. They stand after the others,
+# whose numbers stay as they are.
+OWNED_TITLES: dict[str, str] = {"5.10": "Lateral movement", "5.11": "Impact"}
 
 
 # The passages the bundle's summary is written in, as the agreement question's records
@@ -1500,6 +1505,14 @@ class MarkdownRenderer:
                 "Not written in this run: the report model described no family-specific behaviour.",
             )
         )
+
+        # 5.10 Lateral movement and 5.11 Impact.
+        for number, title in OWNED_TITLES.items():
+            prose = _section_5_prose(ta, number)
+            if any(sub is not None and sub.body.strip() for sub in prose):
+                blocks.append(
+                    _subsection(number, heading_under(title, report), prose, [], ctx, absent="")
+                )
         return "\n\n".join([_heading(5, "Technical analysis", PER_SUBSECTION), *blocks])
 
     # ------------------------------------------------------------------
@@ -7380,6 +7393,8 @@ BENIGN_HEADINGS: dict[str, str] = {
     "Discovery": "File and system queries",
     "Command and control": "Network connections",
     "Payloads and dropped files": "Files it carries or writes",
+    "Lateral movement": "Access to other machines",
+    "Impact": "Changes to data and services",
 }
 
 

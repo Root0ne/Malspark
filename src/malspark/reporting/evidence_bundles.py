@@ -102,15 +102,20 @@ _SECTION_KINDS: dict[str, tuple[str, ...]] = {
     "payloads": ("segments", *_CODE, "iocs_with_context"),
     "host_identifiers": ("listing_strings", "iocs_with_context"),
 }
+# The sections written from the code whose material no tool's kind decides
+# (``composer.OWNED_SECTIONS``): no output is routed to them here.
+_FROM_LISTINGS = frozenset({"lateral_movement", "impact"})
 
 
 def reads_code(section: str) -> bool:
-    """Whether a composed section is shown a function's code: one of its kinds is code.
+    """Whether a section is written from a function's code: one of its kinds is code.
 
     The introduction and the execution flow read the analysts' claims and no
     tool output; the others read the kinds ``_SECTION_KINDS`` gives them.
     """
-    return any(kind in _CODE for kind in _SECTION_KINDS.get(section, ()))
+    return section in _FROM_LISTINGS or any(
+        kind in _CODE for kind in _SECTION_KINDS.get(section, ())
+    )
 
 
 def shown_to_section(section: str, output: dict[str, Any]) -> bool:
