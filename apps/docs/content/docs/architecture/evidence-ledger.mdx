@@ -529,8 +529,11 @@ An address below the image base is said as one read as an offset from it.
 
 A decompiler that does not know that a call never returns prints what stands behind it
 as the next step. Where the index states that a function or an import the listed function
-calls never returns, the note names those calls, and says that what stands directly behind
-one of them in the same block is not reached from it.
+calls never returns, and the listing writes that call, the note names it, and says that what
+stands directly behind it in the same block is not reached from it. A name in a quoted text, in
+a comment or handed to another call is no call. Where the listed function may hold an exception
+handler, only the imports that end the process or the thread are named: a handler may go on
+right behind a call that raises.
 
 The coverage record reads the same answers with the same reading
 (`read_answer(...).capped`, `platform_cut`): a call is `capped` exactly where

@@ -1056,7 +1056,9 @@ def _read_function_table(image: Image, rva: int, size: int) -> None:
     links: dict[int, tuple[int, int] | None] = {}
     image.function_owners = [_owner(image, start, ranges[start][1], links) for start in starts]
     image.handled_ranges = frozenset(
-        start for start in starts if _names_a_handler(image, ranges[start][1])
+        start
+        for start, owner in zip(starts, image.function_owners, strict=True)
+        if owner is None or _names_a_handler(image, ranges[start][1])
     )
 
 

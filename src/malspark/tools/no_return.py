@@ -11,12 +11,18 @@ Nothing is said where the code leaves a doubt: an instruction that is not
 decoded, a jump through a register, a breakpoint, a system call, a code section
 the program may write, and every way back that is no branch of the function:
 
-* an exception handler (the unwind data of an x64 function, an access through
-  ``fs`` in an x86 function or one it calls);
+* an exception handler (the unwind data of an x64 function; an access through
+  ``fs`` in an x86 function or one it calls, a run-time library's prolog that
+  sets one, or a file that unwinds by tables);
+* a function it calls that drops its return address, and so returns further up;
 * a deferred call, behind which a program with its own function table goes on
   after a panic;
 * a return in the function's stated range that no branch leads to;
 * a stack pointer loaded from a register or from memory.
+
+A caller with a handler may go on right behind a call that raises, so those
+callers are stated beside the functions found. The code read is bounded by a
+multiple of its size; what the bound cuts off is not named.
 
 Only the bytes are read; nothing is run.
 """
@@ -24,6 +30,7 @@ Only the bytes are read; nothing is run.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -73,8 +80,19 @@ _NEVER_RETURN_NAMES = frozenset(
 # What a deferred call is made and run with: a function that calls one may go on after a panic.
 _DEFERS = "runtime.defer"
 
-# The most bytes of code read for all functions together, and the most places of one function.
+# An x86 library function that sets a handler for its caller, and what tells of unwinding by
+# tables: an import of its run time, or a table entry that names a personality routine.
+_PROLOG = re.compile(r"_+S?EH_prolog")
+_UNWINDS = re.compile(r"_+(?:Unwind_|g[a-z]{2}_personality)")
+_PERSONALITY = re.compile(rb"\0\0\0\0[\x01\x03]z[A-Z]{0,3}P")
+# How many jumps to a jump are followed to what a call reaches.
+_HOPS = 8
+
+# The most bytes of code read for all functions together, also as a multiple of the code's
+# size, how often one function is asked about, and the most places of one function.
 CODE_READ = 16 << 20
+_TIMES_READ = 12
+_TIMES_ASKED = 6
 _PLACES = 20_000
 
 _STACK_POINTER = 4
@@ -101,8 +119,12 @@ class Routine:
     ranges: Sequence[tuple[int, int]] = ()
     # Whether the reading met a return in it.
     returns: bool = False
-    # Whether the file states a handler for it, or its code was not read whole.
+    # Whether its code was not read whole.
     doubt: bool = False
+    # Whether the file states a handler for it.
+    handled: bool = False
+    # How many bytes of arguments it takes off the stack where it returns.
+    pops: int = 0
     name: str = ""
 
 
@@ -119,12 +141,18 @@ class _Places:
 
 @dataclass
 class _Walk:
-    """What one walk found: whether every path was followed to an end, the places it read, and
-    whether it met a call."""
+    """What one walk found: whether every path was followed to an end, the places it read,
+    whether it met a call, and the other functions its branches lead to."""
 
     ends: bool = False
     calls: bool = False
     seen: set[int] = field(default_factory=set)
+    leads_to: set[int] = field(default_factory=set)
+    # Whether it sets a handler, whether it is one jump and no more, and how far above its
+    # return address it leaves the stack.
+    handles: bool = False
+    only_jumps: bool = False
+    drops: int = 0
 
 
 def never_return(
@@ -135,9 +163,16 @@ def never_return(
     jumps_to: Callable[[Code, int, int, Instruction], str],
     *,
     own_table: bool = False,
-) -> set[int]:
-    """The functions of ``routines`` that never return (module docstring)."""
-    return _Reading(image, routines, _Places(section, callee, jumps_to), own_table).found()
+) -> tuple[set[int], set[int]]:
+    """The functions of ``routines`` that never return, and the callers of one that may hold a
+    handler (module docstring)."""
+    reading = _Reading(image, routines, _Places(section, callee, jumps_to), own_table)
+    found = reading.found()
+    return found, {
+        start
+        for start, routine in routines.items()
+        if not found.isdisjoint(routine.callees) and reading.may_handle(routine)
+    }
 
 
 class _Reading:
@@ -148,12 +183,19 @@ class _Reading:
         self.routines = routines
         self.places = places
         self.own_table = own_table
-        self.room = CODE_READ
+        code = sum(section.mapped_size for section in image.code_sections())
+        self.room = min(CODE_READ, _TIMES_READ * min(code, len(image.data)))
         self.ended = {s for s, r in routines.items() if r.name in _NEVER_RETURN_NAMES}
         self.named = any(r.name.startswith(_DEFERS) for r in routines.values())
         self.writable = {s.rva for s in image.sections if s.characteristics & 0x8000_0000}
-        self.through_fs: dict[int, bool] = {}
+        self.word = 8 if image.is64 else 4
+        self.looks: dict[int, _Walk] = {}
         self.hidden: dict[int, bool] = {}
+        # Whether an x86 file finds its handlers by tables, which no instruction shows.
+        self.by_tables = not image.is64 and (
+            any(_UNWINDS.match(_function_of(name)) for name in image.imports_by_slot().values())
+            or _PERSONALITY.search(image.data) is not None
+        )
 
     def found(self) -> set[int]:
         callers: dict[int, list[int]] = {}
@@ -166,8 +208,11 @@ class _Reading:
             s for s, r in self.routines.items() if any(map(import_never_returns, r.imports))
         ]
         asked = {*bare, *ends_by_import, *(c for s in self.ended for c in callers.get(s, ()))}
+        times: Counter[int] = Counter()
         while asked and self.room > 0:
-            new = [s for s in sorted(asked - self.ended) if self._never_returns(s)]
+            times.update(asked)
+            left = (s for s in sorted(asked - self.ended) if times[s] <= _TIMES_ASKED)
+            new = [s for s in left if self._never_returns(s)]
             self.ended.update(new)
             asked = {c for s in new for c in callers.get(s, ())}
         return self.ended
@@ -183,7 +228,11 @@ class _Reading:
 
         ``calls`` is whether a call stands on its paths.
         """
-        if routine.doubt:
+        if routine.doubt or routine.handled:
+            return True
+        callees = [callee for callee in routine.callees if callee not in self.ended]
+        self.room -= len(callees)
+        if any(map(self._drops, callees)):
             return True
         if self.own_table:
             if any(
@@ -199,18 +248,59 @@ class _Reading:
             # A function that calls states its range; one that does not is no whole function.
             if self.image.function_starts and not routine.ranges and calls:
                 return True
-        elif any(map(self._uses_fs, (routine.start, *routine.callees))):
+        elif self.may_handle(routine):
             return True
-        return self._hides_a_return(routine)
+        return self._hides_a_return(routine) or self.room <= 0
 
-    def _uses_fs(self, start: int) -> bool:
-        """Whether an x86 function reads or writes through ``fs``, as one with a handler does."""
-        held = self.through_fs.get(start)
+    def may_handle(self, routine: Routine) -> bool:
+        """Whether an exception handler of the function may go on behind a call in it."""
+        if routine.handled or self.own_table:
+            return routine.handled
+        if self.image.is64:
+            # Code the file states no range for may lie in a function with one.
+            return bool(self.image.function_starts) and not routine.ranges
+        return (
+            self.by_tables
+            or any(_PROLOG.match(_function_of(name)) for name in routine.imports)
+            or any(map(self._sets_a_handler, (routine.start, *routine.callees)))
+        )
+
+    def _look(self, start: int) -> _Walk:
+        """What the function does on any path, calls walked past; read once."""
+        held = self.looks.get(start)
         if held is None:
-            walk = self._walk(start, cut=False)
-            held = not walk.ends or any(map(self._through_fs, walk.seen))
-            self.through_fs[start] = held
+            held = self.looks[start] = self._walk(start, cut=False)
+            held.only_jumps = len(held.seen) == 1
+            held.seen.clear()
         return held
+
+    def _sets_a_handler(self, start: int) -> bool:
+        """Whether an x86 function reads or writes through ``fs``, as one with a handler does,
+        or jumps to one that does, or was not read."""
+        for _hop in range(_HOPS):
+            look = self._look(start)
+            if look.handles or not look.ends:
+                return True
+            if not (look.only_jumps and look.leads_to):
+                return False
+            (start,) = look.leads_to
+        return True
+
+    def _drops(self, start: int) -> bool:
+        """Whether a function returns past its caller: it, or one it goes on in, leaves the
+        stack above its return address, or one it calls does by more than that one."""
+        pending, met = [start], {start}
+        while pending and self.room > 0:
+            at = pending.pop()
+            look = self._look(at)
+            routine = self.routines.get(at)
+            callees = () if routine is None else tuple(routine.callees)
+            if look.drops or any(self._look(c).drops > self.word for c in callees):
+                return True
+            self.room -= 1 + len(callees)
+            pending += look.leads_to - met
+            met |= look.leads_to
+        return bool(pending)
 
     def _hides_a_return(self, routine: Routine) -> bool:
         """Whether its stated ranges hold a return, or code not decoded, no branch leads to."""
@@ -239,28 +329,24 @@ class _Reading:
                 at += ins.length
         return False
 
-    def _through_fs(self, rva: int) -> bool:
-        found = self.places.section(rva)
-        if found is None:
-            return True
-        at = rva - found[0]
-        return 0x64 in found[1][at : _opcode_at(found[1], at, self.image.is64)]
-
     def _walk(self, start: int, *, cut: bool) -> _Walk:
         """Follow every branch from ``start``.
 
         With ``cut`` a path ends at a call that never returns, and the walk stops at the first
-        path that does not end so; without it every call is walked past, and only the places
-        are of use.
+        path that does not end so; without it every call is walked past, and what the function
+        does on its way is noted.
         """
         out = _Walk()
-        pending = [start]
+        # Each place with how far the stack pointer is above its value at the entry, where known.
+        pending: list[tuple[int, int | None]] = [(start, 0)]
         while pending:
-            rva = pending.pop()
+            rva, height = pending.pop()
             while rva not in out.seen:
                 if rva != start and rva in self.routines:
                     if cut and rva not in self.ended:
                         return out
+                    out.leads_to.add(rva)
+                    out.drops = max(out.drops, height or 0)
                     break
                 out.seen.add(rva)
                 found = self.places.section(rva)
@@ -273,18 +359,22 @@ class _Reading:
                     return out
                 self.room -= ins.length
                 rva += ins.length
+                if not cut:
+                    height = self._noted(out, code, at, rva - ins.length, ins, height)
                 if ins.kind == "call":
                     out.calls = True
                     if cut and self._call_ends(rva - ins.length, ins):
                         break
                 elif ins.target[0] == "branch":
-                    pending.append(rva + ins.target[1])
+                    pending.append((rva + ins.target[1], height))
                 elif ins.target[0] == "jump":
                     rva += ins.target[1]
                 elif ins.kind == "stop":
                     if cut and not self._stop_ends(code, at, rva - ins.length, ins):
                         return out
                     break
+                elif (abort := _abort_path(code, at, ins, self.image.is64)) is not None:
+                    pending.append((rva + abort, height))
                 elif (
                     cut
                     and _STACK_POINTER in ins.writes
@@ -293,6 +383,31 @@ class _Reading:
                     return out
         out.ends = True
         return out
+
+    def _noted(
+        self, out: _Walk, code: Code, at: int, rva: int, ins: Instruction, height: int | None
+    ) -> int | None:
+        """Note what one instruction does; how high it leaves the stack pointer."""
+        if not self.image.is64:
+            out.handles |= 0x64 in code[at : _opcode_at(code, at, False)]
+        if ins.kind == "call":
+            if self.image.is64 or height is None:
+                return height
+            _kind, value = self.places.callee(rva, ins) or ("", None)
+            callee = self.routines.get(value) if isinstance(value, int) else None
+            return height + (callee.pops if callee is not None else 0)
+        if ins.kind == "stop":
+            if ins.target[0] not in ("jump", "branch") and height is not None:
+                # A jump through a register may hold the one return address taken off.
+                kept = 0 if is_a_return(code, at, self.image.is64) else self.word
+                out.drops = max(out.drops, height if height > kept else 0)
+                jumps_to = self.places.jumps_to(code, at, rva, ins)
+                out.handles |= _PROLOG.match(_function_of(jumps_to)) is not None
+            return height
+        if _STACK_POINTER not in ins.writes or height is None:
+            return height
+        moved = _stack_moved(code, at, ins, self.image.is64)
+        return None if moved is None else height + moved
 
     def _call_ends(self, rva: int, ins: Instruction) -> bool:
         named = self.places.callee(rva, ins)
@@ -307,6 +422,38 @@ class _Reading:
         if bytes(code[at : at + 2]) == b"\xcd\x29":
             return True
         return import_never_returns(self.places.jumps_to(code, at, rva, ins))
+
+
+def _function_of(name: str) -> str:
+    """The function of an import named ``module!function``."""
+    return name.rpartition("!")[2]
+
+
+def _abort_path(code: Code, at: int, ins: Instruction, is64: bool) -> int | None:
+    """Where a transaction's start goes on when it is aborted, from its end (``xbegin``)."""
+    place = _opcode_at(code, at, is64)
+    if bytes(code[place : place + 2]) != b"\xc7\xf8":
+        return None
+    return int.from_bytes(code[place + 2 : at + ins.length], "little", signed=True)
+
+
+def _stack_moved(code: Code, at: int, ins: Instruction, is64: bool) -> int | None:
+    """By how many bytes an instruction raises the stack pointer, or ``None`` where that is not
+    stated in it."""
+    place = _opcode_at(code, at, is64)
+    op, word = code[place], 8 if is64 else 4
+    operand = code[place + 1] if place + 1 < len(code) else 0
+    if ins.kind == "push":
+        return -word
+    if op == 0x8F or (0x58 <= op <= 0x5F and op != 0x5C):
+        return word
+    if op in (0x81, 0x83) and operand in (0xC4, 0xEC):
+        by = int.from_bytes(code[place + 2 : at + ins.length], "little", signed=True)
+        return by if operand == 0xC4 else -by
+    # lea of the stack pointer and a number
+    if op == 0x8D and operand in (0x64, 0xA4) and code[place + 2] == 0x24:
+        return int.from_bytes(code[place + 3 : at + ins.length], "little", signed=True)
+    return None
 
 
 def _opcode_at(code: Code, at: int, is64: bool) -> int:

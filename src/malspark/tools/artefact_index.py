@@ -101,8 +101,9 @@ What it states, and nothing else:
   a 32-bit counter is a pointer's width, so a counter stored beside an x86
   table makes it name nothing.
 * **The functions and imports that never return** (``functions_that_never_return``,
-  ``imports_that_never_return``), where the code leaves no doubt of it
-  (``tools.no_return``).
+  ``imports_that_never_return``), where the code leaves no doubt of it, and the
+  callers of such a function that may hold an exception handler
+  (``their_callers_with_a_handler``; ``tools.no_return``).
 * **Callers and callees**, and the **indirect artefacts**: how many of its
   direct callees hold artefacts of their own, and how many those are, each
   callee's own distinct count added. One call deep and added per callee, so
@@ -303,6 +304,8 @@ class _Graph:
     padding_cut: bool = False
     # The functions that never return (``tools.no_return``).
     never_return: set[int] = field(default_factory=set)
+    # Those of its callers a handler may bring back right behind the call.
+    handling: set[int] = field(default_factory=set)
 
 
 # -- reading the code -------------------------------------------------------
@@ -650,9 +653,9 @@ class _Reader:
                 function.imports,
                 tuple(self.ranges_of.get(start, ())),
                 function.returns,
-                function.undecoded
-                or function.shared
-                or any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                function.undecoded or function.shared,
+                any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                function.pops,
                 names.get(start, ""),
             )
             for start, function in self.graph.functions.items()
@@ -664,7 +667,7 @@ class _Reader:
             slot = self._slot_of(code, at, rva, ins)
             return self.imports[slot] if slot in self.imports else ""
 
-        self.graph.never_return = never_return(
+        self.graph.never_return, self.graph.handling = never_return(
             self.image,
             routines,
             self._section,
@@ -2039,6 +2042,8 @@ def index_image(
     }
     if graph.never_return:
         data[NEVER_RETURN] = [hex(base + start) for start in sorted(graph.never_return)]
+    if graph.handling:
+        data[CALLERS_THAT_HANDLE] = [hex(base + start) for start in sorted(graph.handling)]
     called_imports = {name for f in graph.functions.values() for name in f.imports}
     going_on = {_short_import(n) for n in called_imports if not import_never_returns(n)}
     if ending := {_short_import(n) for n in called_imports if import_never_returns(n)} - going_on:
@@ -2766,6 +2771,8 @@ OWN_FUNCTIONS = "own_functions"
 # The functions from which no call comes back (``tools.no_return``).
 NEVER_RETURN = "functions_that_never_return"
 IMPORTS_NEVER_RETURN = "imports_that_never_return"
+# The callers of such a function whose exception handler may go on right behind the call.
+CALLERS_THAT_HANDLE = "their_callers_with_a_handler"
 OWNERLESS = "functions_without_owner"
 # The packages of those functions: whose a function is follows from its package.
 OWNERLESS_PACKAGES = "packages_without_owner"

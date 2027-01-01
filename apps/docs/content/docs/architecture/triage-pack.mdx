@@ -409,8 +409,10 @@ Each row holds, with the entry id that states each cell:
   entry ends in a call or a jump to such a function, a fast fail or a loop without
   an end, until no new one is found. Where the code leaves a doubt (an exception
   handler, a deferred call, a jump through a register, code not decoded, a return
-  no branch leads to, another stack) nothing is said, so a function missing here may
-  still never return.
+  no branch leads to, another stack, a call to a function that drops its return
+  address) nothing is said, so a function missing here may still never return. The
+  code read for it is at most a small multiple of the program's code. The callers of
+  such a function that may hold a handler are `their_callers_with_a_handler`.
 
 A place is inside a function when an instruction the decoder read there
 covers it, or else when the exception directory's range holds it. A place no

@@ -26,6 +26,7 @@ from malspark.agents.listing_notes import (
     OfferedArguments,
     ProgramMapReader,
     _ImportWords,
+    _names_called,
     offered_arguments,
 )
 from malspark.agents.prompt_fragments import DECLARED_SOURCE_METADATA_KEY
@@ -1594,6 +1595,48 @@ class TestTheCallsThatNeverReturn:
         stated_none = _ending_index(functions_that_never_return=[], imports_that_never_return=[])
         assert "never return" not in _note(_ENDS_C, index=stated_none, address="0x401000")
 
-    def test_a_listing_that_shows_no_such_call(self) -> None:
-        shown = "void FUN_00401000(void)\n{\n  FUN_00402200();\n}\n"
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "FUN_00402200();",
+            "CreateThread(0, 0, FUN_00402000, 0, 0, 0);",
+            'puts("ExitProcess(0)");',
+            "FUN_00402200(); // FUN_00402000(1) was here",
+            "/* ExitProcess(2); */ FUN_00402200();",
+            "extern void ExitProcess(uint);",
+            "void * FUN_00402000(int);",
+            "ExitProcessLater(2);",
+            "FUN_00402200();\n}\n\nvoid\nFUN_00402000(int param_1)\n{",
+            "0x00401010      mov eax, 1 ; call 0x402000",
+        ],
+    )
+    def test_a_listing_that_writes_no_such_call(self, line: str) -> None:
+        shown = f"void FUN_00401000(void)\n{{\n  {line}\n}}\n"
         assert "never return" not in _note(shown, index=_ending_index(), address="0x401000")
+
+    @pytest.mark.parametrize(
+        ("line", "named"),
+        [
+            ("return FUN_00402000(1);", "0x402000 os.Exit"),
+            ("if (x) os.Exit(1);", "0x402000 os.Exit"),
+            ("(*pcVar1)(FUN_00402000(1));", "0x402000 os.Exit"),
+            ("KERNEL32.DLL::ExitProcess(2);", "ExitProcess"),
+            ("00401010: CALL 0x00402000", "0x402000 os.Exit"),
+            ("0x00401010      call fcn.00402000 ; a note", "0x402000 os.Exit"),
+            ("0x00401010      call dword [sym.imp.KERNEL32.dll_ExitProcess]", "ExitProcess"),
+        ],
+    )
+    def test_each_form_of_a_call_counts(self, line: str, named: str) -> None:
+        shown = f"void FUN_00401000(void)\n{{\n  {line}\n}}\n"
+        assert f"[ev_0024] states: {named}." in _note(
+            shown, index=_ending_index(), address="0x401000"
+        )
+
+    @pytest.mark.parametrize("asked", [{"address": "0x401000"}, {}])
+    def test_a_caller_with_a_handler_names_imports_alone(self, asked: dict[str, str]) -> None:
+        index = _ending_index(their_callers_with_a_handler=["0x401000"])
+        assert "[ev_0024] states: ExitProcess. What" in _note(_ENDS_C, index=index, **asked)
+
+    def test_a_long_listing_costs_no_more_than_it_is_long(self) -> None:
+        for piece in ("f(", "a", "a::", " * ", "a * ", "'", "/*", "call "):
+            assert_scales_grown(lambda n, p=piece: _ENDS_C + p * n, 20_000, _names_called, factor=4)
