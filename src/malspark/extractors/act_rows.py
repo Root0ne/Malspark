@@ -833,6 +833,11 @@ def _signatures_called(data: Any) -> Iterator[tuple[set[str], Mapping[str, Any]]
         names = {folded(t) for key in ("signature", *heads) for t in _texts(named.get(key))}
         if names := {name for name in names if len(name) >= LEAST_ROW_CHARS}:
             yield names, node
+    # A listed event that stands beside its signature's name, not under it.
+    for row in _indicators(data):
+        names = {folded(t) for t in _texts(row.get("signature"))}
+        if names := {name for name in names if len(name) >= LEAST_ROW_CHARS}:
+            yield names, row
 
 
 def _indicators(data: Any) -> Iterator[Mapping[str, Any]]:

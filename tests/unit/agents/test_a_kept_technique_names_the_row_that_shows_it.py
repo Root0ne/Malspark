@@ -309,7 +309,7 @@ class TestAMap:
         assert "(the row it copied was not found in ev_0008)" in cells[CHECKED].not_published
 
     @pytest.mark.parametrize(("decision", "stays"), [("map", False), ("keep", True)])
-    def test_read_of_a_broken_answer_is_asked_again_where_its_row_would_not_do(
+    def test_read_of_a_broken_answer_is_not_read_where_its_row_would_not_do(
         self, decision: str, stays: bool
     ) -> None:
         row = _row(CHECKED, "ev_0008", "Erases: a.exe (process 7): file deleted", decision)

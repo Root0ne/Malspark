@@ -42,6 +42,8 @@ LEAST_TOLD_CHARS = 12
 
 _BACKSLASHES_RE = re.compile(r"\\{2,}")
 _QUOTES_RE = re.compile("\\\\?[\"'`\u2018\u2019\u201c\u201d]")
+# A quotation mark with a text behind it.
+_QUOTED_RE = re.compile(_QUOTES_RE.pattern + r"(?!0x)[^\s.\u2026,)\"'`\u2018\u2019\u201c\u201d]")
 # The mark of something left out.
 _LEFT_OUT_RE = re.compile(r"\.{3,}|\u2026")
 # What may stand between two parts.
@@ -335,7 +337,7 @@ def tells_a_line(row: str, lines: Iterable[str]) -> bool:
     said = _plain(row)
     parts = [part.strip(" ,;") for part in _LEFT_OUT_RE.split(said)]
     parts = [part for part in parts if part]
-    if not _QUOTES_RE.search(row) or sum(map(len, parts)) < LEAST_TOLD_CHARS:
+    if not _QUOTED_RE.search(row) or sum(map(len, parts)) < LEAST_TOLD_CHARS:
         return False
     return any(_in_order(parts, _plain(line)) for line in lines if line.partition(" ")[0] in said)
 

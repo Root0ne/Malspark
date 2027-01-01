@@ -405,6 +405,17 @@ class TestASignaturesEvent:
 
         assert (checked == RowCheck()) is found and checked.found is found
 
+    @pytest.mark.parametrize("name", ["Lists drives", "Lists dri..."])
+    def test_a_name_with_an_event_listed_beside_it_is_more_than_the_name(self, name: str) -> None:
+        seen = {"description": OPENED, "values": {"ioc": "\\??\\E:"}, "process": OTHER}
+        item = {"id": "r1/sig:2", "fields": {"name": "Lists drives"}, "indicators": [seen]}
+        entry = _entry("sandbox_signatures", {"items": [item]})
+
+        shown = _checked(entry, f"{name}: b.exe (process 7): {OPENED}")
+        assert shown == RowCheck("", False, ROW_NOT_FOUND)
+        bare = _checked(entry, f"{name}: b.exe (process 7), times 2")
+        assert bare == RowCheck("the row it copied was not found in ev_0001", False)
+
     @pytest.mark.parametrize(
         ("more", "row"),
         [
@@ -606,6 +617,8 @@ class TestACallOfTheIndex:
             # What the call is given is the row; its places alone say nothing of it.
             "0x401080 calls 0x402000",
             "0x401080 calls 0x402000 ...",
+            '0x401080 calls 0x402000 with "..."',
+            '0x401080 calls 0x402000 with ""',
             "0x401080 ... and the list",
         ],
     )
