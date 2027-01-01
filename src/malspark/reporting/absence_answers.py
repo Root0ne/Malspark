@@ -13,6 +13,8 @@ readers check the answer, never choose the sentence:
 - :func:`quote_stands` says whether a kept sentence's quote stands in a source
   the answer names (:func:`quote_too_short`: one shorter than the floor stands
   nowhere), and :func:`carries_negation` whether it states an absence;
+- :func:`leaves_unsettled` says whether a clause tells what the analysis did not read,
+  settle or name, which is no statement on the file (``reporting.open_points``);
 - :func:`failure_counts` reads the number a sentence gives failed calls, and
   :func:`count_disagrees` holds it to the ledger's count.
 
@@ -342,7 +344,7 @@ def set_in_a_run(sentence: str) -> bool:
 # code's ("the execution path", "the session token routine").
 _RUN_NOUN = (
     r"(?:run|runs|sandbox|capture|detonation|guest)"
-    r"(?!-|\s+(?:key|keys|flow|flows|path|paths|token|tokens)\b)"
+    r"(?!-|\s+(?:key|keys|value|values|flow|flows|path|paths|token|tokens)\b)"
 )
 _RUN_RECORD = r"(?:dynamic|live|sandbox)\s+(?:execution|session|trace|traffic)"
 _OBSERVATION_FRAME = re.compile(
@@ -553,6 +555,88 @@ def reading_denied_in(text: str) -> str:
             begin = match.end()
     after = re.search(r"[,;:]", text[found.end() :])
     return text[begin : found.end() + (after.start() if after else len(text))]
+
+
+# What the analysis itself leaves open, told apart from what the file lacks and what a run
+# did not show. The verbs in three groups: what only an analysis does, in any tense ("is not
+# confirmed"); what a program does too, read as the analysis's where it was not done ("was not
+# read", never "the result is not read"); and what a record does, which leaves a thing open
+# only of a question ("does not show how it is used") or of what was read ("not shown in the
+# listings"). "No payload was recovered" and "no packer is established" say what a search of the
+# file came to: of what was not there, only that it was not read is an open point.
+_BY_ANALYSIS = r"(?:established|confirmed|settled|determined|ascertained|known(?!\s+to\b))"
+_BY_READING = (
+    r"(?:(?:read|examined)(?!\s+(?:from|by|into)\b)|reviewed|inspected|analy[sz]ed|decompiled"
+    r"|disassembled|verified|resolved|recovered|traced|measured)"
+)
+_BY_RECORD = r"(?:shown|stated|named|given|listed|recorded|identified|explained|clear)"
+_BEING = r"(?:is|are|was|were|be|been|remains?)"
+_DONE = r"(?:was|were|been)"
+_ADVERBS = r"(?:(?:\w+ly|yet|also|therefore|itself|themselves|here)\s+){0,2}"
+_NO_THING = r"\b(?:no|none|neither)\s+(?:[^\s,;]+\s+){0,8}?"
+_ASKS = r"(?:whether|how|what|which|who|whose|where|when|why|if)"
+# Who speaks for the analysis, and what its reading is called.
+_OF_ANALYSIS = (
+    r"(?:we|(?:analysis|evidence|record|report|section|subsection|material|listings?|entry|entries"
+    r"|decompil\w+|disassembly|checks?|code\s+(?:read|examined|shown))"
+    r"(?:\s+(?!not\b)[\w'-]+){0,4}?)"
+)
+_WHAT_WAS_READ = (
+    r"(?:(?:[\w-]+\s+)?(?:evidence|listings?|entry|entries|material|decompil\w+|disassembly)\b"
+    r"|code\s+(?:read|examined|shown)\b)"
+)
+_UNSETTLED = re.compile(
+    rf"\b{_BEING}\s+{_ADVERBS}not\s+(?:been\s+)?{_ADVERBS}{_BY_ANALYSIS}\b"
+    rf"|\b(?:cannot|could\s+not|can\s+not)\s+be\s+{_ADVERBS}{_BY_ANALYSIS}\b"
+    rf"|\bha(?:s|ve)\s+not\s+been\s+{_ADVERBS}{_BY_ANALYSIS}\b"
+    rf"|\b{_OF_ANALYSIS}\s+(?:do(?:es)?|did|could|can)\s*not\s+{_ADVERBS}"
+    r"(?:(?:establish|confirm|settle|determine|resolve|verify|name)\b|rule\s+(?:[\w-]+\s+){0,4}?out\b)"
+    rf"|\b(?:{_OF_ANALYSIS}|it|they|(?:file|binary|code)s?)\s+(?:do(?:es)?|did)\s+not\s+"
+    rf"{_ADVERBS}(?:show|state|say|tell|give|record|identify|explain|reveal)\s+{_ASKS}\b"
+    # "What it does with each entry is not shown", "whether it runs remains open".
+    rf"|\b{_ASKS}\b.{{1,300}}?\b{_BEING}\s+(?:{_ADVERBS}not\s+{_ADVERBS}{_BY_RECORD}|open)\b"
+    rf"|\b{_BEING}\s+{_ADVERBS}not\s+{_BY_RECORD}\s+(?:in|by|from)\s+(?:the\s+|any\s+)?"
+    rf"{_WHAT_WAS_READ}"
+    rf"|\b(?:{_BEING}|left)\s+{_ADVERBS}(?:an\s+open\s+(?:question|point)"
+    r"|un(?:confirmed|determined|established|known|settled|verified|clear|resolved))\b",
+    re.IGNORECASE,
+)
+_UNREAD = re.compile(
+    rf"\b{_DONE}\s+{_ADVERBS}not\s+(?:been\s+)?{_ADVERBS}{_BY_READING}\b"
+    rf"|\bha(?:s|ve)\s+not\s+been\s+{_ADVERBS}{_BY_READING}\b"
+    rf"|{_NO_THING}{_DONE}\s+{_ADVERBS}(?:read|examined|decompiled|disassembled)\b"
+    rf"|\b{_BEING}\s+{_ADVERBS}not\s+{_BY_READING}\s+(?:in|here)\b"
+    rf"|\b{_BEING}\s+not\s+(?:part\s+of|in|among|within)\s+(?:the\s+)?{_WHAT_WAS_READ}"
+    r"\s+(?:read|examined|reviewed)\b"
+    r"|\bno\s+(?:listed|decompiled|disassembled)\s+code\b|\bunread\b",
+    re.IGNORECASE,
+)
+# What is established by a program, not by an analysis ("no session was established").
+_A_LINK = re.compile(
+    r"\b(?:connections?|sessions?|handshakes?|tunnels?|links?|contact|channel)\b", re.IGNORECASE
+)
+# Whose a thing is, and what depends on a condition: neither is an open point.
+_WHOSE_OR_IF = re.compile(
+    r"\b(?:which|what|whose)\s+(?:process|task|program)\w*\b|\b(?:process|task|program)\w*\s+that\b"
+    r"|^\W*(?:if|unless|until|when)\b",
+    re.IGNORECASE,
+)
+
+
+def leaves_unsettled(clause: str) -> bool:
+    """Whether ``clause`` says that the analysis did not read, settle, confirm or name something
+    (:data:`_UNREAD`, :data:`_UNSETTLED`): a statement on the analysis. One on what a run
+    showed, on whose a thing is, or on what the file does is none, and in doubt it is none."""
+    if _WHOSE_OR_IF.search(clause):
+        return False
+    if _UNREAD.search(clause):
+        return True
+    return (
+        _UNSETTLED.search(clause) is not None
+        and not _A_LINK.search(clause)
+        and not _OBSERVATION_FRAME.search(clause)
+        and not _RUN_SUBJECT.match(clause)
+    )
 
 
 def denied_groups(sentence: str) -> frozenset[str]:

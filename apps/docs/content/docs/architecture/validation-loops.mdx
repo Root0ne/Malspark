@@ -663,6 +663,18 @@ Two producers use it:
   also changed sentences and left them out, is rendered as it was: the sentences left out
   (`statement.left_out`) are counted in their sections.
 
+  After the agreement round, `reporting.open_points` takes out of the prose what the analysis
+  left open ("their content was not read", "the set is not established"), by code and without a
+  model. `absence_answers.leaves_unsettled` tells such a clause from what the file lacks, what a
+  run did not show and whose a thing is. A sentence that says nothing else goes whole; where
+  only its end says so, the end goes, and the citations at the sentence's end stay with the
+  finding unless it has its own. It reads the sections, the summary, the key findings, the
+  background, the capability bullets, the flow, the encryption scheme, the channels' prose, the
+  ATT&CK procedures and the conclusion. A text, a topic or a list with nothing else to say
+  stays as written, and so does a sentence that the next one points back to ("Therefore",
+  "These"). `MalwareReport.open_points` keeps each once, and the bundle lists them. A mark on a
+  sentence follows what stays of it.
+
   Where the check did not run, `reporting.unnamed_statements` reads the finished report after
   the agreement round, without a model: which statements name no entry the run issued, neither
   themselves nor by the record they stand in, read as the check reads it, nor by the row of the

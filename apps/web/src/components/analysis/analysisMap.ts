@@ -81,6 +81,7 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   claims_not_discussed: ["evidence#run-quality"],
   claims_in_force: ["export"],
   statements_without_entry: ["export"],
+  open_points: ["export"],
   denied_rule_matches: ["export"],
   rule_standings: ["export"],
   question_answers: ["overview#questions"],

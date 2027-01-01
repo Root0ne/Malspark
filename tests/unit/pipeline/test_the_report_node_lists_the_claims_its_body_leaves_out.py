@@ -128,3 +128,41 @@ async def test_the_statements_without_an_entry_are_listed_after_the_agreement_ro
 
     listed = MalwareReport.model_validate(result["malware_report"]).statements_without_entry
     assert [one.statement for one in listed] == ([] if fails else ["It lists drives."])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_what_the_analysis_left_open_leaves_the_prose_before_it_is_read(
+    container: Any, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    from malspark.pipeline import nodes
+    from malspark.reporting import open_points
+
+    class _Composer:
+        async def compose(self, report: Any, *_args: Any, **_kwargs: Any) -> Any:
+            body = TechnicalSubsection(title="Discovery", body="It runs [ev_0001].")
+            report.technical_analysis = TechnicalAnalysis(discovery=body)
+            return report
+
+    async def _agreed(report: Any, *_args: Any, **_kwargs: Any) -> None:
+        report.technical_analysis.discovery.body += " The callers were not read."
+
+    container.get_report_composer.return_value = _Composer()
+    monkeypatch.setattr(nodes, "_ask_section_agreement", _agreed)
+    if fails:
+        monkeypatch.setattr(open_points, "places_of", MagicMock(side_effect=ValueError("unread")))
+    state = _state()
+    state["evidence_ledger"] = [
+        LedgerEntry(id="ev_0001", agent="static", server="s", tool="read", output="a table")
+    ]
+    stage = next(step for step in container.active_profile().stages if step.kind == "report")
+
+    result = await nodes.make_report_node(container, stage=stage, announces=False)(state)  # type: ignore[arg-type]
+
+    stored = MalwareReport.model_validate(result["malware_report"])
+    assert stored.technical_analysis is not None
+    said = "The callers were not read."
+    assert (said in stored.technical_analysis.discovery.body) is fails
+    assert [row.text for row in stored.open_points] == ([] if fails else [said])
+    # The list of statements without an entry is read off the text that is printed.
+    assert [row.statement for row in stored.statements_without_entry] == ([said] if fails else [])

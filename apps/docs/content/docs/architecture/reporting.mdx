@@ -745,6 +745,11 @@ is assembled from what the run gathered rather than recomputed beside it:
   listed in the evidence bundle with the reason. With the check off, code lists the statements
   that name no entry (`reporting/unnamed_statements.py`). The rules are under
   [validation loops](/docs/architecture/validation-loops/).
+* **What the analysis left open stands in the evidence bundle** (`reporting/open_points.py`). After
+  the last check of the prose, a sentence or its last clause that says only that the analysis did
+  not read or settle something is taken out of the sections and listed in the bundle with its
+  section and its entries. The JSON report holds the list under `open_points`. The rules are under
+  [validation loops](/docs/architecture/validation-loops/).
 * **The verdict names what it rests on** unless `core.reporting.verdict_grounds` is
   turned off (`reporting/verdict_grounds.py`; on by default). The first section prints the
   grounds the judge named and the entries show, at most six of them unless more speak against

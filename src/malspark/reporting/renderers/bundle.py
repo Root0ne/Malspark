@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.reporting.models import (
     MalwareReport,
+    OpenPoint,
     SubjectSection,
     UnnamedStatement,
     VerdictGround,
@@ -131,7 +132,7 @@ def bundle_sections(
     )
     if looks := open_looks_records(report):
         out.append(renderer._safe_section("bundle_open_looks", lambda: _looks_section(looks)))
-    letters = iter("GHIJ" if looks else "FGHIJ")
+    letters = iter("GHIJK" if looks else "FGHIJK")
     if report.verdict_grounds is not None or _grounds_unanswered(report):
         at = next(letters)
         out.append(
@@ -151,6 +152,13 @@ def bundle_sections(
         out.append(
             renderer._safe_section(
                 "bundle_unnamed_statements", lambda: _unnamed_section(report, ctx, letter)
+            )
+        )
+        letter = next(letters)
+    if report.open_points:
+        out.append(
+            renderer._safe_section(
+                "bundle_open_points", lambda: _open_points_section(report, ctx, letter)
             )
         )
         letter = next(letters)
@@ -217,6 +225,30 @@ def _unnamed_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
             beside = sum(bool(row.paragraph_cites) for row in rows)
             of_them = f", of them {beside} in a paragraph that cites entries" if beside else ""
             lines.extend(["", f"**{title} ({len(rows)}{of_them}):**", "", *map(item, rows)])
+    return "\n".join(lines)
+
+
+def _open_points_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
+    """What the analysis left open, as it stood in the sections, under the place it stood in."""
+    from malspark.reporting.open_points import LISTED_TITLE
+
+    lines = [
+        _appendix_heading(letter, LISTED_TITLE, ASSESSED),
+        "",
+        "_What the report model wrote in the sections of what the analysis did not read, settle or "
+        "confirm, taken out of them by code: it is no finding on the file. Each stands as written, "
+        "under its place, with the entries its sentence cites; whether the run holds an answer "
+        "was not looked for. What the analysis as a whole did not cover stands under "
+        "Limitations._",
+    ]
+    places: dict[str, list[OpenPoint]] = {}
+    for row in report.open_points:
+        places.setdefault(row.where, []).append(row)
+    for where, rows in places.items():
+        lines.extend(["", f"**{_inline_safe(where)}**", ""])
+        for row in rows:
+            cites = f" [{', '.join(map(_inline_safe, row.cites))}]" if row.cites else ""
+            lines.append(_item(ctx.value(row.text, pipes=True) + cites))
     return "\n".join(lines)
 
 

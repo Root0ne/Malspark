@@ -9783,6 +9783,18 @@ def make_report_node(
             # The round's own reasons are the last the run records.
             _limitations_as_recorded(report)
 
+        # What the analysis left open leaves the finished prose and is kept for the bundle's
+        # list: after the last check and rewrite, before anything is read off the text.
+        try:
+            from malspark.reporting.open_points import move_open_points
+
+            move_open_points(report, narrative_written=narrative_dict is not None)
+        except Exception as exc:  # noqa: BLE001 — a list never costs the report
+            logger.warning(
+                "report_node: the open points were not taken out of the prose (%s).",
+                fault_for_log(exc),
+            )
+
         # Which statements name no entry, where the statement check did not say so:
         # read off the finished text, for the bundle's list.
         try:
