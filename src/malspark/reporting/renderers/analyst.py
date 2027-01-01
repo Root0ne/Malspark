@@ -1318,17 +1318,19 @@ def _printed_of(section: str, stood: Sequence[str]) -> list[str]:
 
 
 def _stands_unaccepted(count: int) -> str:
-    """The line a section ends with where it prints sentences that stand though a check refused
-    the agreement round's answer for them (``HELD_KEPT_CODE`` naming its passage)."""
+    """The line a section ends with where it prints sentences a source was shown as speaking
+    against, which stand though a check refused the agreement round's answer for them
+    (``HELD_KEPT_CODE`` with ``against``). "May": the source can agree with a true sentence."""
     if count == 1:
         return (
-            "_1 sentence of this section stands as it was written, though a check did not accept "
-            "what the report model answered about it; the bundle prints it with the reason._"
+            "_1 sentence of this section stands as written although a check found something in "
+            "the record or the report that may speak against it, and the report model's answer "
+            "did not settle it; the bundle prints it with the reason._"
         )
     return (
-        f"_{count} sentences of this section stand as they were written, though a check did not "
-        "accept what the report model answered about each; the bundle prints each with the "
-        "reason._"
+        f"_{count} sentences of this section stand as written although a check found something "
+        "in the record or the report that may speak against them, and the report model's answers "
+        "did not settle it; the bundle prints each with the reason._"
     )
 
 
@@ -1984,9 +1986,9 @@ class _Analyst:
     def counted(self, key: str, section: str) -> str:
         """``section`` with the line saying how many of its sentences were left out, and the
         one saying how many stand as written on a quote the agreement round's check did not
-        confirm (:func:`_stands_as_written`) or though a check refused the answer for them
-        (:func:`_stands_unaccepted`), before the line linking the bundle; the counts
-        start over for the next section.
+        confirm (:func:`_stands_as_written`) or though a source was shown against them and the
+        answer refused (:func:`_stands_unaccepted`), before the line linking the bundle; the
+        counts start over for the next section.
 
         It also counts the sentences the agreement question left out of the passages the
         section prints (``section_agreement.LEFT_OUT_CODES``, :meth:`_prints`): the conclusion's
@@ -2006,10 +2008,11 @@ class _Analyst:
             )
         ]
         left = self.left + sum(row.get("code") in LEFT_OUT_CODES for row in here)
-        # The texts printed in their writer's own words count what they leave out themselves.
-        as_said = self.shown.get(key, {})
-        here += [row for row in self.ctx.unresolved if row.get("subject") in as_said]
-        stood = [str(row.get("stood") or "") for row in here if row.get("code") == HELD_KEPT_CODE]
+        stood = [
+            str(row.get("stood") or "")
+            for row in here
+            if row.get("code") == HELD_KEPT_CODE and row.get("against")
+        ]
         unaccepted = len(_printed_of(section, [one for one in stood if one]))
         self.left = 0
         self.printing = set()

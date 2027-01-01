@@ -161,7 +161,7 @@ def test_a_rewrite_is_refused_offering_a_keep_or_a_drop_and_is_no_keep() -> None
         "prints whole; a drop naming no such source is recorded as asked about and left "
         "standing."
     )
-    # No answer the round takes: the sentence stands, and its section says so.
+    # No answer the round takes: the sentence stands, and the record alone says so.
     assert counts["rewritten"] == 0 and counts["dropped"] == 0
     assert [(v.code, v.subject, v.stood) for v in found] == [
         (HELD_KEPT_CODE, "judge.business_impact", "It reaches 0x5c30 first.")
@@ -171,12 +171,7 @@ def test_a_rewrite_is_refused_offering_a_keep_or_a_drop_and_is_no_keep() -> None
     tally = ValidationTally()
     tally.record_unresolved("agreement", found)
     report.run_summary = {"validation": {"unresolved": tally.unresolved}}
-    assert (
-        MarkdownRenderer(layout=ANALYST)
-        .render(report)
-        .count("_1 sentence of this section stands as it was written, though a check")
-        == 1
-    )
+    assert "of this section stand" not in MarkdownRenderer(layout=ANALYST).render(report)
 
 
 def test_a_keep_naming_no_source_is_refused_and_leaves_it_standing() -> None:

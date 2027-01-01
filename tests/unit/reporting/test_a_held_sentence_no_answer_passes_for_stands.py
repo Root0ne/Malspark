@@ -120,8 +120,8 @@ def test_a_denial_in_a_rewrite_is_followed_at_once_by_an_entry_shown_for_it() ->
             HELD_KEPT_CODE,
             "introduction",
             "The agreement question's answer for a sentence of 12.3 Background, a rewrite, was "
-            f"refused by the checks (agreement.rewrite_ungrounded): {_UNKNOWN!r} stands as "
-            "written.",
+            "refused by the checks (agreement.rewrite_ungrounded); shown against it: ledger.1: "
+            f"{_UNKNOWN!r} stands as written.",
         )
     ]
 

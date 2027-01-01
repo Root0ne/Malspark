@@ -68,7 +68,8 @@ the finding is recorded. Nothing goes out of the report unasked: a sentence is l
 where the model drops it, or where the ledger itself says otherwise of it and no answer for it
 passes, and is recorded with what stood. That a source speaks of what a sentence names states
 nothing otherwise of it, nor does a rewrite of it the checks refuse: such a sentence stands, is
-recorded (``HELD_KEPT_CODE``), and the section printing it says how many stand so.
+recorded (``HELD_KEPT_CODE``), and the section printing it counts it where a source was shown
+as speaking against it (``Passage.against``).
 A sentence of either that calls open an address or a value a section 5
 passage or a fact states, or says the run's own reading left something open,
 is held (:func:`held_closing_sentences`): the prompt names it, and an answer
@@ -120,7 +121,7 @@ holding what it denies something of, is shown; rewrites it; or leaves it out
 source with its reason, and every drop, is recorded. A kept closing sentence
 the ledger itself says otherwise of (a failed call a later call redid, code an entry lists
 called not read) is left out after the retry, and recorded; one refused for its source or
-its quote alone stands, is recorded, and is counted by the section that prints it. Runs stored
+its quote alone stands and is recorded. Runs stored
 by earlier versions record some of these
 under a code of their own (``LEGACY_KEPT_ON_ITS_QUOTE_CODE``): the analyst report counts such
 sentences in one line at the end of the section that prints them, and a value cell carries
@@ -427,8 +428,9 @@ QUALIFIED_CODE = "agreement.qualified"
 # source with its reason: it stands, and is recorded where a reader finds it. One kept on a
 # source whose quote passed every check is counted, not recorded. Also any sentence that
 # stands though a check refused the answer for it: its record quotes it whole and names its
-# passage, and the section of the analyst report that prints it says at its end how many of
-# its sentences stand so.
+# passage. Where a source was shown as speaking against it (``Passage.against``), the record
+# names that too, and the section of the analyst report that prints it says at its end how many
+# of its sentences stand so.
 HELD_KEPT_CODE = "agreement.held_kept"
 # A held sentence whose own clause calls code not read that an entry lists,
 # which the answer left standing or rewrote still calling it not read: the
@@ -658,6 +660,14 @@ class Passage:
     # Those of them the ledger itself says otherwise of (:func:`_ledger_contradicts`), whatever
     # else is wrong with them: a count of failed calls alone is none.
     denied: tuple[str, ...] = ()
+    # The held sentences a source was shown as speaking against, each with what was shown, in
+    # the words of its record (:func:`_spoken_against`). One that stands though its answer was
+    # refused is counted by the section that prints it; one held for another reason is only
+    # recorded.
+    against: tuple[tuple[str, str], ...] = ()
+    # A ``ledger.N`` fact that shows none of what the sentences naming its subject may deny
+    # (no call to the API listed, no text decoded at the address): it speaks against none.
+    shows_none: bool = False
     # A fact that speaks of no sentence: a row of the limitations inventory shown where the
     # paragraph is not held to the failed calls, where dev showed none of its facts. It is
     # shown and may be named, but raises no refusal of a row that does not name it, no item a
@@ -1299,8 +1309,10 @@ def passages_of(
     decided = judge_passages(decision)
     listed = [fact for fact in facts if fact.lists_code]
     valued = [fact for fact in facts if fact.value]
+    open_told: dict[str, tuple[str, ...]] = {}
     for passage in (*coded, *uncoded):
         holding = held_closing_sentences(passage.text, sources) if passage.closing else ()
+        open_told[passage.id] = holding
         if listed and _writable(passage):
             # A sentence calling code not read that an entry lists, in any
             # section, the body as well as the closing ones (T-562).
@@ -1430,6 +1442,8 @@ def passages_of(
                 and not (field_name and _cell_told_otherwise(sentence, field_name, coded))
             )
             passage.held = tuple(s for s in passage.held if s not in passage.hedges)
+        if _writable(passage):
+            passage.against = _spoken_against(passage, open_told[passage.id], by_id, facts)
     return every
 
 
@@ -1458,6 +1472,40 @@ def _command_passages(
                 names=(command.value,),
                 qualifier=command.text,
             )
+
+
+def _spoken_against(
+    passage: Passage,
+    open_told: Collection[str],
+    by_id: Mapping[str, Passage],
+    facts: Sequence[Passage],
+) -> tuple[tuple[str, str], ...]:
+    """The held sentences of ``passage`` a source was shown as speaking against, each with what
+    was shown: a fact that lists the code it calls not read, holds the value it denies or shows
+    what the ledger holds of a name it denies something of, the rows of an entry it cites, the
+    ledger's count of failed calls, or what section 5 states of what it calls open
+    (``open_told``, :func:`held_closing_sentences`). An absence, a branch or any other sentence
+    asked about with nothing shown against it is none. Whether the source does say otherwise
+    was the model's to answer."""
+    told: dict[str, dict[str, None]] = {}
+    for sentence, ids in (
+        *((s, [f.id for f in _listing_says_read(passage, s, by_id)]) for s in passage.held),
+        *((s, [i for i in ids if not by_id[i].shows_none]) for s, ids in passage.ledger_named),
+        *((s, (f.id,)) for f in facts if f.id.startswith("entry.") for s in f.speaks_to),
+        *(
+            (s, [f.id for f in facts if f.value and _contradicted_absences(passage.text, s, [f])])
+            for s in passage.on_fact
+        ),
+        *(
+            (s, ("the ledger's count of failed calls",))
+            for s in passage.held
+            if count_disagrees(s, passage.counts)
+        ),
+        *((s, ("what section 5 or a fact states of what it calls open",)) for s in open_told),
+    ):
+        if ids and sentence in passage.held:
+            told.setdefault(sentence, {}).update(dict.fromkeys(ids))
+    return tuple((sentence, ", ".join(shown)) for sentence, shown in told.items())
 
 
 def _names_told(text: str) -> set[str]:
@@ -3232,6 +3280,7 @@ class _NameFact:
     rows: tuple[str, ...]
     values: tuple[str, ...]
     addresses: frozenset[int] = frozenset()
+    shows_none: bool = False
 
 
 # What is said where the run holds no function index answer at all.
@@ -3427,6 +3476,7 @@ def _api_fact(
         rows=(head, *rows),
         values=(held.name,),
         addresses=_spelled_both(routines, bases),
+        shows_none=not routines,
     )
 
 
@@ -3656,6 +3706,7 @@ def _text_at_fact(key: str, names: Any) -> _NameFact | None:
         rows=rows,
         values=tuple(hex(a - bases[0]) if one and a >= bases[0] else hex(a) for a in data),
         addresses=_spelled_both([routine, *data], bases),
+        shows_none=True,
     )
 
 
@@ -3828,6 +3879,7 @@ def _name_passages(
                 names=built.values,
                 row_texts=built.rows,
                 row_values=built.values,
+                shows_none=built.shows_none,
             )
         )
         speaks[fid] = {sentence: None}
@@ -5964,7 +6016,7 @@ def _listing_says_read(
     or, where it names none such, about the address the clause denying a reading of it names
     (:func:`_denies_its_code`); none for any other sentence."""
     listing = [by_id[i] for i in _decisive_unread(passage, sentence) if i in by_id]
-    if not listing and _denies_its_code(sentence):
+    if not listing and _denies_its_code(sentence) and not _of_another_thing(sentence):
         # "read only in part" of code an entry lists: the listing says otherwise. Only the
         # address the denying clause names ("the routine at 0x1030 was read" beside it
         # is no denial of 0x1030).
@@ -7331,6 +7383,31 @@ def _of_the_routine_before(before: str, sentence: str) -> bool:
     return not denied_heads(unread) or not said.isdisjoint(re.findall(r"\w+", unread))
 
 
+# A denial about who calls a routine ("has no listed caller", "does not show who calls it"); and
+# a thing told by a routine ("the routines that call 0x5a10", "the caller of 0x5a10", "the
+# strings that 0x5a10 reads"), where no address stands before it in its clause.
+_WHO_CALLS = re.compile(
+    r"\b(?:no|any)\s+(?:(?:listed|known|recorded|other)\s+)?callers?\b|\b(?:who|what)\s+calls\b",
+    re.IGNORECASE,
+)
+_TOLD_BY_IT = re.compile(
+    r"\bcallers?\s+(?:of|to)\b|\b(?:that|which)\s+calls?\b"
+    r"|\b(?:that|which)\s+(?:the\s+\w+\s+(?:at\s+)?)?(?:0x|fun_)",
+    re.IGNORECASE,
+)
+
+
+def _of_another_thing(sentence: str) -> bool:
+    """Whether what ``sentence`` says was not read or listed is who calls a routine, or a thing
+    told by one, and not that routine's own code: an entry listing the code says nothing
+    otherwise of it."""
+    clause = reading_denied_in(sentence) or sentence
+    told = _TOLD_BY_IT.search(clause)
+    return bool(
+        _WHO_CALLS.search(sentence) or (told and not _addresses_named(clause[: told.start()]))
+    )
+
+
 def _decisive_unread(passage: Passage, sentence: str) -> tuple[str, ...]:
     """The ``listed.N`` facts about the routine ``sentence``'s own clause calls not read,
     or none: a sentence reporting or refuting another's claim is that claim's. In a
@@ -7343,6 +7420,8 @@ def _decisive_unread(passage: Passage, sentence: str) -> tuple[str, ...]:
                 return ()
             if not passage.closing:
                 return own
+            if not own and _of_another_thing(sentence):
+                return ()
             if _addresses_named(sentence):
                 return ids
             at = passage.text.find(sentence)
@@ -9409,9 +9488,7 @@ def apply_rows(
                         answered=True,
                     )
                 )
-            elif passage is not None and (
-                (passage.closing and _ledger_says_otherwise(found)) or (found and denied)
-            ):
+            elif passage is not None and found and denied:
                 # A sentence the ledger itself says otherwise of (a failed call a later
                 # call redid, code an entry lists called not read) is never kept as written: left
                 # out, and recorded with what stood (T-568). A keep refused on its source or its
@@ -9722,7 +9799,9 @@ def _unaccepted(
     passage: Passage, sentence: str, row: AgreementRow, found: Sequence[Violation], index: int
 ) -> Violation:
     """The record of a ``sentence`` that stands though the checks refused its ``row``, quoted
-    whole, naming the passage whose section counts it (``analyst.counted``)."""
+    whole, naming its passage and what was shown as speaking against it: the section of that
+    passage counts such a one alone (``analyst.counted``)."""
+    against = dict(passage.against).get(sentence, "")
     return Violation(
         code=HELD_KEPT_CODE,
         message=(
@@ -9737,12 +9816,14 @@ def _unaccepted(
                 f"{safe_finding_value(passage.label)}, a {safe_finding_value(row.decision)}, was "
                 f"refused by the checks ({safe_finding_value(_codes_of(found))})"
             )
+            + (f"; shown against it: {safe_finding_value(against)}" if against else "")
             + f": {safe_finding_value(sentence, whole=True)!r} stands as written."
         ),
         path=f"sentences.{index}",
         answered=True,
         subject=passage.id,
         stood=safe_finding_value(sentence, whole=True),
+        against=safe_finding_value(against),
     )
 
 

@@ -2,7 +2,8 @@
 
 A closing sentence went out where a keep of it was refused for its quote and no turn was left,
 though no source said otherwise of it. A refused answer is recorded and changes nothing: the
-sentence stands, and its section says once how many do so. One the ledger itself says otherwise
+sentence stands, and where a source was shown as speaking against it its section counts it once,
+with the others of its kind. One the ledger itself says otherwise
 of never stands, whatever the answer. A sentence citing an entry that does not hold a value of
 it stands too: with the one entry that does, or the remark that its own do not. Each text a model
 wrote that names no entry is on the bundle's list, the judge's reason for the severity and a line
@@ -34,12 +35,16 @@ from malspark.reporting.models import (
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import (
+    CLAIM_LED,
     DROPPED_CODE,
+    FACT,
     HELD_KEPT_CODE,
     QUALIFIED_CODE,
     REWRITTEN_CODE,
+    Passage,
     _ledger_denies,
     _refusal,
+    _spoken_against,
     agreement_violations,
     apply_rows,
     passages_of,
@@ -53,7 +58,6 @@ from tests.unit.reporting import test_every_refusal_offers_only_the_ends_that_pa
 from tests.unit.reporting.test_a_citation_names_the_entry_that_holds_it import _entry
 from tests.unit.reporting.test_a_kept_closing_sentence_whose_quote_stands_in_the_body_is_not_lost import (  # noqa: E501
     GATED,
-    UNEXAMINED,
     _keep,
     _limitations,
     _report,
@@ -101,12 +105,18 @@ def test_a_refused_rewrite_leaves_the_sentence_and_is_recorded(had_a_turn: bool)
     assert HELD_KEPT_CODE in codes and DROPPED_CODE not in codes
 
 
-_STANDS_SO = "stands as it was written, though a check did not accept what the report model"
+_STANDS_SO = (
+    "1 sentence of this section stands as written although a check found something in the record "
+    "or the report that may speak against it"
+)
+# Each calls open what section 5 states: the text between its quotes stands there.
+_OPEN = 'What the "46 functions" are for is not established [ev_0004].'
+_OPEN_TOO = 'Who reads the "settings record of 512 bytes" is not established [ev_0011].'
 
 
 def _rendered(*rows: dict[str, Any], flagged: str = "") -> tuple[str, str]:
     """The analyst report and the bundle of a report the round answered with ``rows``."""
-    report = _report()
+    report = _report(f"{GATED} {_OPEN} {_OPEN_TOO}")
     _counts, records = apply_rows({"sentences": list(rows)}, passages_of(report))
     tally = ValidationTally()
     tally.record_unresolved("agreement", records)
@@ -121,28 +131,73 @@ def _rendered(*rows: dict[str, Any], flagged: str = "") -> tuple[str, str]:
     )
 
 
-def test_a_section_says_once_how_many_of_its_sentences_stand_on_a_refused_answer() -> None:
-    nowhere = "a quote that stands nowhere at all"
-    kept = _keep("limitations", GATED, "command_and_control", nowhere)
-    analyst, bundle = _rendered(kept)
-    assert analyst.count(_STANDS_SO) == 1 and "_1 sentence of this section stands" in analyst
-    # The bundle prints the sentence whole, with the check that refused the answer.
-    (line,) = [row for row in bundle.splitlines() if "on command" in row and nowhere in row]
-    assert GATED.partition(" [")[0] in line and "agreement.keep" in line.replace("\\", "")
-    again = _keep("limitations", UNEXAMINED, "command_and_control", nowhere)
-    analyst, _bundle = _rendered(kept, again)
-    assert "_2 sentences of this section stand as they were written" in analyst
+_NOWHERE = "a quote that stands nowhere at all"
+
+
+@pytest.mark.parametrize("decision", ["keep", "rewrite"])
+def test_a_section_counts_once_the_sentences_a_source_was_shown_against(decision: str) -> None:
+    def refused(sentence: str) -> dict[str, Any]:
+        if decision == "keep":
+            return _keep("limitations", sentence, "command_and_control", _NOWHERE)
+        return {**_rewrite("It wrote 77 notes [ev_0999]."), "sentence": sentence}
+
+    analyst, bundle = _rendered(refused(_OPEN))
+    assert analyst.count(_STANDS_SO) == 1
+    # The bundle prints the sentence whole, with the check that refused the answer and what was
+    # shown against the sentence.
+    (line,) = [row for row in bundle.splitlines() if "shown against it: what section 5" in row]
+    assert "functions" in line and "is not established" in line
+    assert "agreement." in line.replace("\\", "")
+    analyst, _bundle = _rendered(refused(_OPEN), refused(_OPEN_TOO))
+    assert "_2 sentences of this section stand as written although a check found" in analyst
     assert _STANDS_SO not in analyst
     # A sentence another rule leaves out of the section does not stand in it.
-    analyst, _bundle = _rendered(kept, again, flagged=GATED)
-    assert "_1 sentence of this section stands as it was written" in analyst
+    analyst, _bundle = _rendered(refused(_OPEN), refused(_OPEN_TOO), flagged=_OPEN)
+    assert analyst.count(_STANDS_SO) == 1
+
+
+def test_a_refused_answer_for_a_sentence_nothing_speaks_against_is_in_the_bundle_alone() -> None:
+    analyst, bundle = _rendered(_keep("limitations", GATED, "command_and_control", _NOWHERE))
+    assert "although a check found" not in analyst
+    (line,) = [row for row in bundle.splitlines() if _NOWHERE in row]
+    assert GATED.partition(" [")[0] in line and "shown against it" not in line
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("cell", ""),
+        ("bullet", ""),
+        ("conclusion", ""),
+        ("section 5 absence", ""),
+        ("conclusion count", "the ledger's count of failed calls"),
+        ("conclusion unread", "listed.1"),
+        ("held cell", "ledger.1"),
+        ("held body", "ledger.1, entry.1"),
+    ],
+)
+def test_what_was_shown_against_a_sentence_is_named(name: str, shown: str) -> None:
+    subject = ends.SUBJECTS[name]
+    passages = ends._asked(subject, [])[1]
+    (passage,) = [p for p in passages if p.id == subject.pid]
+    assert dict(passage.against).get(subject.sentence, "") == shown
+
+
+def test_a_fact_that_lists_no_call_speaks_against_no_sentence_denying_one() -> None:
+    sentence = "No call to `CloseHostMode` is shown [ev_0109]."
+    passage = Passage("introduction", "", sentence, CLAIM_LED, write=lambda _text: None)
+    passage.held, passage.ledger_named = (sentence,), ((sentence, ("ledger.1",)),)
+    fact = Passage("ledger.1", "", "the function index lists no call to it", FACT)
+    for shows_none, shown in ((True, ()), (False, ((sentence, "ledger.1"),))):
+        fact.shows_none = shows_none
+        assert _spoken_against(passage, (), {"ledger.1": fact}, [fact]) == shown
 
 
 def test_an_answer_that_passes_leaves_no_line() -> None:
     analyst, _bundle = _rendered(
-        {"passage": "limitations", "sentence": GATED, "decision": "drop", "reason": "Not needed."}
+        {"passage": "limitations", "sentence": _OPEN, "decision": "drop", "reason": "Not needed."}
     )
-    assert "though a check did not accept" not in analyst
+    assert "although a check found" not in analyst
 
 
 @pytest.mark.parametrize("had_a_turn", [False, True])
@@ -172,9 +227,68 @@ def test_only_a_drop_or_the_ledger_takes_a_sentence_out(name: str, had_a_turn: b
         if denied:
             assert not stands or ended, answer_name
         elif not stands and not ended:
-            # The model's own drop, or a keep resting on a failed call that was redone.
-            assert "drop" in answer_name or answer_name == "keep, on the failed call's fact"
+            assert "drop" in answer_name, answer_name
         assert not marked or stands, answer_name
+
+
+@pytest.mark.parametrize("pid", ["conclusion", "limitations"])
+@pytest.mark.parametrize(
+    ("before", "sentence", "denied"),
+    [
+        ("", "The helper at 0x5a10 has no listed caller [ev_0107].", False),
+        ("", "The routines that call 0x5a10 were not read [ev_0107].", False),
+        ("", "The caller of 0x5a10 was not read [ev_0107].", False),
+        ("", "The strings that 0x5a10 reads were not read [ev_0107].", False),
+        (
+            "",
+            "The role of 0x5a10 is not established, since its listed code does not show who "
+            "calls it [ev_0107].",
+            False,
+        ),
+        (
+            "The routine at 0x5a10 opens the pipe [ev_0107].",
+            "The routines that call it were not read.",
+            False,
+        ),
+        ("The routine at 0x5a10 opens the pipe [ev_0107].", "Its caller was not read.", False),
+        ("", "The routine at 0x5a10 that calls 0x9999 was not read [ev_0107].", True),
+        ("", "The routine at 0x5a10 and its caller were not read [ev_0107].", True),
+        ("", "The routine at 0x5a10 has no listed code [ev_0107].", True),
+        ("The routine at 0x5a10 opens the pipe [ev_0107].", "Its code was not read.", True),
+    ],
+)
+def test_a_listing_denies_only_a_sentence_about_the_routine_s_own_code(
+    pid: str, before: str, sentence: str, denied: bool
+) -> None:
+    kind = ends.CONCLUSION if pid == "conclusion" else ends.LIMITATIONS
+    subject = ends._Subject(kind, pid, sentence, ((pid, f"{before} {sentence}".strip()),))
+    for answer_name, given in ends._ANSWERS.items():
+        if "drop" in answer_name:
+            continue
+        report, passages, payload, citable, entries = ends._asked(subject, given(subject))
+        (passage,) = [p for p in passages if p.id == pid]
+        assert _ledger_denies(passage, sentence) is denied
+        # Nor is the listing shown against one about another thing.
+        assert ("listed.1" in dict(passage.against).get(sentence, "")) is denied
+        _counts, records = apply_rows(payload, passages, citable=citable, entries=entries)
+        after = [p.text for p in passages_of(report, entries=ends._ledger()) if p.id == pid]
+        answered = {r.code for r in records} & {QUALIFIED_CODE, REWRITTEN_CODE}
+        assert answered or (sentence in "".join(after)) is not denied, answer_name
+
+
+@pytest.mark.parametrize(
+    "sentence", ["The reputation lookup failed.", "The sample failed to reach its server."]
+)
+def test_a_keep_on_a_redone_call_s_fact_takes_no_other_failure_out(sentence: str) -> None:
+    subject = ends._Subject(
+        ends.LIMITATIONS, "limitations", sentence, (("limitations", f"{ends._FAILED} {sentence}"),)
+    )
+    answer = ends._ANSWERS["keep, on the failed call's fact"](subject)
+    report, passages, payload, citable, entries = ends._asked(subject, answer)
+    _counts, records = apply_rows(payload, passages, citable=citable, entries=entries)
+    after = next(p for p in passages_of(report, entries=ends._ledger()) if p.id == "limitations")
+    assert sentence in after.text
+    assert [r for r in records if r.code == HELD_KEPT_CODE and r.stood == sentence]
 
 
 def test_an_agreement_question_that_was_not_answered_changes_nothing() -> None:

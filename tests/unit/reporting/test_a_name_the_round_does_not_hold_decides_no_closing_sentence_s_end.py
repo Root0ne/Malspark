@@ -285,6 +285,7 @@ def test_a_section_says_so_on_every_surface_whatever_the_row_names() -> None:
     analyst, html, bundle = (shown["held"][k] for k in ("analyst", "analyst.html", "bundle"))
     for text in (analyst, html):
         assert "The courier opens two pipes" in text
-        assert text.count("1 sentence of this section stands as it was written") == 1
+        # Nothing was shown against the sentence, so its section counts none.
+        assert "of this section stand" not in text
     # The bundle lists the record, in its own words.
     assert "`agreement.held_kept` (agreement) (answered): The agreement question's answer" in bundle
