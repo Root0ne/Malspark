@@ -305,7 +305,9 @@ Each row holds, with the entry id that states each cell:
 - the texts it refers to whose length the program counts, as Go, Rust and C++
   string views do, and the tables of texts (`tools.data_texts`). The count is
   the constant in the register after the address's register or in the slot above
-  the address's slot, or it stands beside a pointer in the data; every byte of
+  the address's slot, an operand with an index register included, or it stands
+  beside a pointer in the data. The two may stand on both sides of code that a
+  branch or a jump skips, whatever that code calls; every byte of
   it must be printable UTF-8. A table is an array of such pointers and lengths,
   or of pointers to terminated texts, reached through a slice header or by its
   own address, and is stated under `text_tables` with its address, its number of
