@@ -298,10 +298,10 @@ def _own_lines(
     most = OWN_LINE_CHARS * len(rows)
     if room is not None:
         most = min(most, room)
-    for shown in (read, None):
+    for with_calls in (True, False):
         left, whole = most, []
         for row, function in rows:
-            line = _whole_line(row, entry_id, labels, function, left, shown)
+            line = _whole_line(row, entry_id, labels, function, left, read, with_calls=with_calls)
             if line is None:
                 break
             whole.append(line)
@@ -317,21 +317,23 @@ def _whole_line(
     labels: Mapping[str, str],
     function: ProgramFunction,
     room: int,
-    read: ProgramMap | None,
+    read: ProgramMap,
+    *,
+    with_calls: bool,
 ) -> str | None:
     """The line with all the row states written out, or ``None`` where it does not fit ``room``.
 
-    Without ``read`` its texts stand apart from the calls that take them."""
+    Without ``with_calls`` its texts stand apart and the calls that take them are counted."""
     # Nothing is written before its bare characters are known to fit: a file can hold a text
     # of any length, and a character is written in ten at the most.
     bare = sum(len(text) for _key, text, _cell in row_texts(row))
     if bare + sum(len(table.texts) for table in function.tables) > room:
         return None
-    calls = read.lists_of.get(function.address, ()) if read is not None else ()
+    calls = read.lists_of.get(function.address, ()) if with_calls else ()
     if bare + sum(map(len, texts_handed(calls))) > room * _HANDED_AGAIN:
         return None
     groups = [
-        *(_call_groups(calls, read) if read is not None else ()),
+        *_call_groups(calls, read),
         *_text_groups(row, entry_id, room, calls),
         *_table_groups(function.tables, room),
         *_name_groups(row, entry_id),
@@ -339,7 +341,8 @@ def _whole_line(
     ]
     for group in groups:
         group.shown = len(group.items)
-    line = _joined(_where(row, function), groups, _closing(row, read))
+    closing = _closing(row, read) if with_calls else _closing_without_calls(row, function, read)
+    line = _joined(_where(row, function), groups, closing)
     return line if len(line) < room else None
 
 
@@ -361,7 +364,7 @@ def _own_line(
     head, closing = _where(row, function), _closing(row, read)
     for group in groups:
         group.shown = len(group.items)
-    whole = _joined(head, groups, closing)
+    whole = _joined(head, groups, _closing_without_calls(row, function, read, named=True))
     if len(whole) <= OWN_LINE_CHARS:
         return whole
     for group in groups:
@@ -444,6 +447,18 @@ def _closing(
     if not count:
         return [said]
     return [said, f"{count:,} thread starts and addresses taken, not shown here"]
+
+
+def _closing_without_calls(
+    row: Mapping[str, Any], function: ProgramFunction, read: ProgramMap, *, named: bool = False
+) -> list[str]:
+    """:func:`_closing` of a line that leaves out the calls that are handed texts, which says
+    how many; the callers are named where ``named``."""
+    closing = _closing(row, read if named else None)
+    if calls := len(read.lists_of.get(function.address, ())):
+        noun = "call" if calls == 1 else "calls"
+        closing.append(f"{calls:,} {noun} handed texts, not shown here")
+    return closing
 
 
 def rows_cut(cut: int) -> str:
@@ -610,7 +625,7 @@ def index_lines(
         led = [_heads_line(heads, read, None, own=bool(own))] if heads else []
         quiet = [_bare_line(bare, None, gone)] if bare else []
         own_rows = _own_lines(held_own, entry_id, labels, None, read)
-        return [first, *own_rows, *quiet, *led, *other_rows, *last]
+        return _marks_told([first, *own_rows, *quiet, *led, *other_rows, *last], first, plain)
     # What the lines have of this pack's room, and the line on ``heads`` in its share of it.
     most = OWN_ROOM_CHARS if own else OTHERS_ROOM_CHARS
     room_of_all = max_chars if own else left + max_chars // _OTHERS_SHARE

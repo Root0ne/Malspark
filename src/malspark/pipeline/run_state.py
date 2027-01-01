@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from typing import Any
 
@@ -42,7 +42,7 @@ from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
 from malspark.core.settings_catalog import names_a_credential_value
-from malspark.core.settings_masking import masked_text
+from malspark.core.settings_masking import masked_args, masked_text
 from malspark.core.undeclared_tools import entry_code_kind
 from malspark.pipeline.triage_pack import (
     LOOKUP_NOT_MADE_NOTE,
@@ -466,15 +466,18 @@ def _failed_calls(rows: Iterable[Any], *sample: str) -> str:
     the newest; the rest are named by their number and the first of their entries, so that no
     failure goes unsaid. Names and arguments are written as the pack writes a value, on one line.
     """
-    calls: dict[tuple[str, str, str], list[Any]] = {}
+    calls: dict[tuple[str, str, str, tuple[str, ...]], list[Any]] = {}
     for row in sorted(rows, key=_entry_number):
         agent = pack_escaped(str(_get(row, "agent") or PIPELINE))
-        call = pack_escaped(str(_get(row, "tool"))), _asked(_get(row, "args"), sample)
-        calls.setdefault((agent, *call), []).append(row)
+        args = _get(row, "args")
+        tool, asked = pack_escaped(str(_get(row, "tool"))), _asked(args, sample)
+        # Two calls written alike are two where the texts they were given differ.
+        given = tuple(one for _key, held in _texts_asked(args) for one in held)
+        calls.setdefault((agent, tool, asked, given), []).append(row)
     newest = sorted(calls, key=lambda call: -_entry_number(calls[call][-1]))
     told: dict[str, dict[str, list[str]]] = {}
-    for agent, tool, asked in newest[:_FAILED_TOLD]:
-        same = calls[agent, tool, asked]
+    for call in newest[:_FAILED_TOLD]:
+        (agent, tool, asked, _given), same = call, calls[call]
         times = f" ×{len(same)}" if len(same) > 1 else ""
         words = f"{asked} " if asked else ""
         told.setdefault(agent, {}).setdefault(tool, []).append(
@@ -491,25 +494,29 @@ def _failed_calls(rows: Iterable[Any], *sample: str) -> str:
     return "; ".join(said)
 
 
+def _texts_asked(args: Any) -> Iterator[tuple[str, list[str]]]:
+    """Each argument of a call with the texts it was given, on one line each."""
+    for key, value in args.items() if isinstance(args, Mapping) else ():
+        held = value if isinstance(value, list) else [value]
+        yield str(key), [" ".join(one.split()) for one in held if isinstance(one, str)]
+
+
 def _asked(args: Any, sample: Iterable[str]) -> str:
     """A call's own arguments on one line, cut: the texts, without those that name the sample.
 
     A number bounds an answer and is none of what was asked for. A path stands by its file
     name, an argument whose name says a credential is left out and one written in a text is
-    masked: the line is repeated at every turn.
+    masked, one behind a flag in a command line too: the line is repeated at every turn.
     """
-    if not isinstance(args, Mapping):
-        return ""
     names = [one.lower() for one in sample if one]
     said = []
-    for key, value in args.items():
-        if names_a_credential_value(str(key)):
+    for key, held in _texts_asked(args):
+        if names_a_credential_value(key):
             continue
-        for one in value if isinstance(value, list) else [value]:
+        for one in masked_args(held):
+            words = " ".join(masked_args(masked_text(one).split()))
             # The folders go first: one named after the sample may hold any file carved from it.
-            text = (
-                _paths_by_name(masked_text(" ".join(one.split()))) if isinstance(one, str) else ""
-            )
+            text = _paths_by_name(words)
             if text and not any(name in text.lower() for name in names):
                 said.append(text)
     asked = ", ".join(said)

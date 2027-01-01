@@ -148,6 +148,9 @@ def test_a_function_without_a_name_or_a_text_is_said_with_imports_it_calls() -> 
     notes = _notes(calling(CALLED[0], "ReadIt", "WriteIt", "CloseIt", "OpenIt", "SeekIt"))
     note = _note(notes, CALLED[0])
     assert f"{hex(CALLED[0])} (that function calls " in note and " and 2 more imports)" in note
+    # A format says nothing of what the function is, so its imports do.
+    notes = _notes({**calling(CALLED[0], "ReadIt"), **_row(CALLED[0], "%s:%d")})
+    assert "(that function calls " in _note(notes, CALLED[0])
     # One with a text that says something, or with a name, is said by that.
     notes = _notes(
         {**calling(CALLED[0], "ReadIt"), **_row(CALLED[0], "cannot open file")},

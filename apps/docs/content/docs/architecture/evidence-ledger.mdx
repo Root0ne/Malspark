@@ -472,8 +472,8 @@ listing shows for that call are the decompiler's making. That is read from the f
 function table alone (`ProgramMap.lies_in`), and only where the index states that a function
 the listing names calls the one the place lies in.
 A number is read as text only where its eight bytes are all printable and at least four of
-them differ, or where the stores right behind a shorter one go on with it
-(`agents.number_texts`).
+them differ, or where the stores right behind a shorter one go on with it. Bytes that count
+up or down one by one are no text (`agents.number_texts`).
 Beside a listing of the program's own code the line also names the data the listing takes the
 address of and the index has read no text and no table at.
 The calls stand first, those of one callee together and in the order of the code: a

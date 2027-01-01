@@ -37,6 +37,7 @@ def test_eight_bytes_that_read_as_text(line: str) -> None:
         "  x = 0x6666666666666667;",  # a factor of a division
         "  x = 0x3030303030303030;",
         "  x = 0x2827262524232221;",
+        "  x = 0x2122232425262728;",
         "  x = 0x2d2d6e65706f2d01;",
         "  x = 0x2d2d6e65706f2d2d00;",
         f"  *(undefined4 *)p = {hex(FAST)};",
@@ -46,6 +47,7 @@ def test_eight_bytes_that_read_as_text(line: str) -> None:
         "factor",
         "one byte again and again",
         "bytes that count up",
+        "bytes that count down",
         "not printable",
         "longer",
         "four alone",

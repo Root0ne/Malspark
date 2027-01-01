@@ -93,9 +93,10 @@ def _text_of(value: int, width: int) -> str:
 
 
 def _says_something(text: str) -> bool:
-    """Not a mask of a few different bytes, nor bytes that count up as test data of a cipher do."""
-    rising = all(ord(b) - ord(a) == 1 for a, b in pairwise(text))
-    return len(set(text)) >= _DIFFERENT and not rising
+    """Not a mask of a few different bytes, nor bytes that count up or down one by one, as the
+    test data of a cipher does."""
+    steps = {ord(b) - ord(a) for a, b in pairwise(text)}
+    return len(set(text)) >= _DIFFERENT and steps not in ({1}, {-1})
 
 
 def _goes_on(first: _Store, width: int, store: _Store, length: int) -> bool:

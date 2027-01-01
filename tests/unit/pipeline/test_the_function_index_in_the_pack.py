@@ -400,7 +400,8 @@ class TestTheProgramsOwnFunctionsStandFirst:
             **{0x7100 + 0x100 * i: {"plain_strings": _texts("w")} for i in range(5)},
         }
         line = render_pack([_with_own(own)], 0).split("\n")[1]
-        assert "10 plain strings: " in line and "handed texts" not in line
+        assert "10 plain strings: " in line and "handed texts:" not in line
+        assert line.endswith("; 3 calls handed texts, not shown here")
         assert all(f'"{text}"' in line for text in texts) and SERVES_IT_WHOLE not in line
 
     def test_a_bounded_line_keeps_its_room_for_texts_and_its_head_explains_no_mark(self) -> None:
@@ -413,6 +414,20 @@ class TestTheProgramsOwnFunctionsStandFirst:
         ]
         assert said[0][1] == said[1][1] and "text number 9 " in said[0][1]
         assert "set at run time" not in "".join(said[1])
+
+    def test_a_short_line_beside_bounded_ones_says_which_calls_it_leaves_out(self) -> None:
+        call = {"at": "0x407010", "callee": "0x409000", "before": ["tool"], "entries": 2}
+        long = {"plain_strings": _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))}
+        short = {"plain_strings": _texts("tool"), "text_lists": [call | {"items": ["/q"]}]}
+        lines = render_pack([_with_own({0x7000: short, 0x7100: long})], 0).split("\n")
+        line = next(one for one in lines if one.startswith("- 0x407000"))
+        assert line.endswith("called by 0, calls 0; 1 call handed texts, not shown here")
+
+    def test_the_head_explains_a_mark_only_where_a_line_holds_one_with_no_bound_too(self) -> None:
+        call = {"at": "0x407010", "callee": "0x409000", "entries": 41, "items": ["/q", None]}
+        texts = _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))
+        index = _with_own({0x7000: {"plain_strings": texts, "text_lists": [call]}})
+        assert "set at run time" not in render_pack([index], 0)
 
     def test_the_first_functions_that_call_one_are_named(self) -> None:
         callers = [hex(BASE + 0x7100 + 0x10 * i) for i in range(5)]

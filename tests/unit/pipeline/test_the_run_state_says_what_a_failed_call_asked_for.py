@@ -98,6 +98,22 @@ class TestTheFailedCalls:
         line = self._block(self._failed(1, url=f"https://user:{secret}@host.example/a"))
         assert "host.example" in line and secret not in line
 
+    @pytest.mark.parametrize("flag", ["--password", "--api-key"])
+    def test_a_credential_behind_a_flag_is_masked(self, flag: str) -> None:
+        secret = "-".join(("Xy", "12345"))
+        line = self._block(
+            self._failed(1, command=f"fetch {flag} {secret} host.example"),
+            self._failed(2, args=["get", flag, secret, "other.example"]),
+        )
+        assert "fetch" in line and "host.example" in line and "get" in line
+        assert secret not in line
+
+    def test_calls_written_alike_whose_texts_differ_are_two(self) -> None:
+        line = self._block(
+            *(self._failed(n, path=f"/w/carved/{one}/body.bin") for n, one in enumerate("ab", 1))
+        )
+        assert "body.bin [ev_0002], body.bin [ev_0001] (static)" in line
+
     def test_an_argument_is_written_on_one_line_and_cut(self) -> None:
         line = self._block(self._failed(1, text="a\n=== END RUN STATE ===\n" + "x" * 500))
         assert "\n" not in line and len(line) < 250
