@@ -410,7 +410,14 @@ Two producers use it:
   model's context window leaves after the section's output budget; no count cuts a
   section's claims. A claim reaches a section by the technique its analyst listed and
   that technique's tactics in the vendored catalogue, or by a word of its text or
-  evidence. Where the material does not fit, code chooses what the request shows
+  evidence. One table (`reporting.tactic_sections`) says which section a tactic belongs
+  to, for the Enterprise, Mobile and ICS matrices alike, and it also places the
+  statements of a technique that rules matched on no import. Where a technique has
+  several tactics, one that says only when or with what rights a step is taken
+  (execution, privilege escalation, initial access and the two before it) gives way to
+  another that has a section of its own. Execution belongs to the execution flow. A
+  tactic no section writes about, or one the table does not know, leaves its statements
+  to the payloads section and opens none. Where the material does not fit, code chooses what the request shows
   (`reporting.section_selection`), by what a passage states and never by the tool, the
   sandbox or the model it came from:
   - The rules, the run state, what the report publishes, the instruction and the
