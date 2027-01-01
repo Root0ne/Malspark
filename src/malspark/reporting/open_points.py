@@ -9,9 +9,9 @@ says so, and keeps each on the report for the bundle's list.
 Everything else stays, and in doubt a sentence does: a caveat on a finding or a value, a
 behaviour denied, whether something worked in a run, what a program or a text says
 (``absence_answers.leaves_unsettled``), the last of a list of clauses, a quoted text, and what
-holds a value, or asks of a behaviour, the report names nowhere else. A sentence stays as well
-where its text would be empty without it, or where the one after it points back to it. One pass
-over each text; no model is asked.
+names anything the report names nowhere else. A sentence stays as well where its text would be
+empty without it, or where the one after it points back to it. One pass over each text; no model
+is asked.
 """
 
 from __future__ import annotations
@@ -26,10 +26,10 @@ from malspark.reporting.absence_answers import (
     NOT_AT_HAND,
     NOTHING_SHOWN,
     STATING_VERB,
-    asks_of_unsaid,
     carries_negation,
     depends_or_is_said,
     leaves_unsettled,
+    names_unsaid,
     said_of,
 )
 from malspark.reporting.models import MalwareReport, OpenPoint
@@ -496,7 +496,7 @@ def move_open_points(report: MalwareReport, *, narrative_written: bool = True) -
         found = {
             n: cut
             for n, cut in found.items()
-            if _values_in(cut.gone) <= stands and not asks_of_unsaid(cut.gone, said)
+            if _values_in(cut.gone) <= stands and not names_unsaid(cut.gone, said)
         }
         cuts = _cuts(place.text, statements, found) if found else {}
         standing.update(one.text for n, one in enumerate(statements) if n not in cuts)

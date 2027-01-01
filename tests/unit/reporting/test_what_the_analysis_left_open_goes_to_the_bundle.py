@@ -40,8 +40,10 @@ FOUND = "It opens the store [ev_0001]."
 # What the report says elsewhere, so that no question below is the one place for a word of it.
 ELSEWHERE = FlowStep(
     order=1,
-    action="A routine drops a batch, jumps to an address, decodes texts, makes a key and looks up "
-    "the names it returns.",
+    action="A routine unpacks code, drops a batch, jumps to an address, decodes texts, makes a "
+    "key and looks up the names it returns. It checks the environment, enumerates processes, calls "
+    "a helper that deletes small files by a rule on size and magic, refers to two sites and "
+    "contacts a server.",
     voice="assessed",
 )
 
@@ -335,12 +337,18 @@ def test_a_statement_on_the_file_a_run_or_an_owner_stays(said: str) -> None:
         "Why the sample stops the backup service is not established.",
         "The record does not show how the sample disables recovery.",
         "The purpose of the boot sector write is not established.",
+        "The keylogger target is not known.",
+        "The credential-dumping routine was not decompiled.",
+        "Whether the miner is active is not known.",
     ],
 )
-def test_a_question_on_a_behaviour_the_report_names_nowhere_else_stays(said: str) -> None:
+def test_what_the_report_names_nowhere_else_stays(said: str) -> None:
     alone = f"{FOUND} {said}"
     assert _body(_moved(alone)) == alone
-    action = "The sample stops the backup service, disables recovery and writes the boot sector."
+    action = (
+        "The sample stops the backup service, disables recovery, writes the boot sector, dumps "
+        "credentials, starts a keylogger and keeps an active miner."
+    )
     step = FlowStep(order=1, action=action, voice="assessed")
     assert _body(_moved(alone, execution_flow=[step])) == FOUND
 

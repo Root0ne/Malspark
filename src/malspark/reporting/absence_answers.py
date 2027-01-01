@@ -714,37 +714,43 @@ _SAID_BY_A_TEXT = re.compile(
 )
 
 
-# The words of a question that name no behaviour: how the file came to the analysis, and what
-# says nothing of what the question is on.
-_ON_NOTHING = frozenset(
+# The words that name nothing of the file: what an open point is made of, how the file came to
+# the analysis, and what stands between.
+_OF_THE_FORM = re.compile(
+    rf"(?:{_READ}|{_READ_MATTER}|{_QUESTION_NOUN}|{_ANSWERED}|decompiled|disassembled|traced"
+    r"|(?:establish|settle|determine|ascertain|know|show|state|give|record|identif|explain"
+    r"|describ|resolv|recover|nam|examin|list|measur)\w{0,4}"
+    r"|(?:un)?(?:available|clear|known|resolved|settled|determined|established|read))",
+    re.IGNORECASE,
+)
+_NAME_NOTHING = frozenset(
     (
         "arrived came context delivered delivery environment first found obtained origin "
         "provenance reached received seen source surrounding vector "
-        "actually analysis carried code evidence file made performed place program read reason "
-        "record role sample used way"
+        "actually analysis carried either evidence file further hold holds index itself made "
+        "material open part performed place program question reason report run sample section "
+        "since still themselves though used way whose why"
     ).split()
 )
 # The most characters an ending of a verb or a noun has ("ing").
 _ENDING = 3
-_ASKED_OF = re.compile(rf"\b(?:how|what|which|where|when|why|{_QUESTION_NOUN})\b", re.IGNORECASE)
 
 
-def asks_of_unsaid(text: str, said: Said) -> bool:
-    """Whether a question in ``text`` names what ``said`` does not: "why the sample stops the
-    backup service" tells that it does, and may be the one place that says so. A question on
-    "whether" tells nothing."""
+def names_unsaid(text: str, said: Said) -> bool:
+    """Whether ``text`` names what ``said`` does not: "why the sample stops the backup service"
+    tells that it does, and may be the one place that says so."""
 
     def told(word: str) -> bool:
         # In any of its forms: "dropped" where a text says "drops".
         stem = word[: max(_STEM_FLOOR, len(word) - _ENDING)]
-        return word in _ON_NOTHING or said.holds(word) or f"{stem}*" in said.spellings
+        return (
+            word in _NAME_NOTHING
+            or _OF_THE_FORM.fullmatch(word) is not None
+            or said.holds(word)
+            or f"{stem}*" in said.spellings
+        )
 
-    for clause in clauses_of(text):
-        about = _OPEN_END.sub("", clause)
-        asked = _ASKED_OF.search(about)
-        if asked and not all(map(told, content_words(about[asked.end() :]))):
-            return True
-    return False
+    return not all(told(part) for word in content_words(text) for part in word.split("-"))
 
 
 def leaves_unsettled(clause: str, *more: re.Pattern[str]) -> bool:
