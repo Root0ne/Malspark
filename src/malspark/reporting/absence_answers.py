@@ -134,7 +134,7 @@ def content_words(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-class _Said:
+class Said:
     """A rewrite clause's words, read so a word of an absence is found in it whole or by
     a shared beginning (:data:`_STEM_FLOOR`), in time linear in the words."""
 
@@ -158,7 +158,7 @@ class _Said:
 
 
 def spellings_held(word: str) -> Iterator[str]:
-    """The :attr:`_Said.spellings` of which a text has one where it holds ``word``."""
+    """The :attr:`Said.spellings` of which a text has one where it holds ``word``."""
     yield word
     if len(word) >= _STEM_FLOOR:
         yield f"{word}*"
@@ -209,14 +209,14 @@ def _prefix_denied(clause: str) -> frozenset[str]:
 
 def shares_words(text: str, words: frozenset[str], least: int) -> bool:
     """Whether ``text`` holds at least ``least`` of ``words``, whole or by a shared
-    beginning (:class:`_Said`)."""
+    beginning (:class:`Said`)."""
     return said_of(text).count(words) >= least
 
 
 @lru_cache(maxsize=1024)
-def said_of(text: str) -> _Said:
-    """The words of ``text`` as :class:`_Said` reads them, read once per text."""
-    return _Said(content_words(text))
+def said_of(text: str) -> Said:
+    """The words of ``text`` as :class:`Said` reads them, read once per text."""
+    return Said(content_words(text))
 
 
 def absence_subject(sentence: str) -> frozenset[str]:
@@ -573,13 +573,15 @@ _NOT_DONE = rf"(?:(?:was|were)\s+{_ADVERBS}not|ha(?:s|ve)\s+not\s+been)\s+{_ADVE
 # "from", "before", "against") tells of something else than the analysis.
 _WHAT_WAS_READ = (
     r"(?:(?:static|available|analy[sz]ed|sandbox|listed)\s+)?(?:analysis|evidence|record|listings?"
-    r"|entry|entries|material|rows|file|sample|code|decompil\w+|disassembly)"
+    r"|entry|entries|material|rows|decompil\w+|disassembly{})"
     r"(?:\s+(?:read|examined|reviewed|shown))?(?:\s+alone)?"
 )
 _TO_ITS_END = (
     r"(?:\s+(?:here|yet|fully|further|statically|in\s+(?:full|detail)|either\s+way"
     r"|for\s+(?:(?:its|their|the)\s+)?(?:[\w-]+\s+)?(?:contents?|purpose)"
-    rf"|(?:in|from|by)\s+(?:(?:the|any)\s+)?{_WHAT_WAS_READ}"
+    rf"|(?:in|from)\s+(?:(?:the|any)\s+)?{_WHAT_WAS_READ.format('|file|sample|code')}"
+    # What the sample itself does not do is no reading: "not shown by the sample".
+    rf"|by\s+(?:(?:the|any)\s+)?{_WHAT_WAS_READ.format('')}"
     r"|in\s+this\s+(?:analysis|evidence|report|section|run)))*[\W_]*\Z"
 )
 # What opens a question. One on "who" asks whose work a thing is, and stays.
@@ -591,7 +593,7 @@ _READ_MATTER = (
     r"|functions?|callers?|callees?|(?:call\s+)?sites?|decodings?|indicators?|checks?|regions?"
     r"|outputs?|(?:dropped|carved)\s+(?:files?|items?)|FUN_\w+)"
 )
-_READ = r"(?:read|examined|listed|traced|fetched|reviewed|inspected|analy[sz]ed|measured)"
+_READ = r"(?:read|examined|traced|fetched|reviewed|inspected|analy[sz]ed|measured)"
 # "The evidence read": what of a listing the analysis came to see.
 _READ_PART = (
     r"(?:the\s+|any\s+)?(?:evidence|material|record|listings?|code|decompil\w+|disassembly)\s+"
@@ -608,7 +610,7 @@ _READING_GAP = re.compile(
     # What the part of the record that was read does not hold.
     rf"|\W*(?P<held>(?!(?:{_ASKS}|this|that|it|neither|they)\b)[^;:]{{1,300}}?)\s+(?:is|are|was|were)\s+not\s+"
     rf"(?:(?:in|among|within|part\s+of)|(?:shown|stated|named|given|listed|described)\s+(?:in|by))\s+{_READ_PART}{_TO_ITS_END}"
-    r"|\W*(?P<un>(?:[\w.'/-]+\s+){0,6}?[\w-]+)\s+(?:is|are|was|were|remains?)\s+unread[\W_]*\Z"
+    rf"|\W*(?P<un>(?:[\w.'/-]+\s+){{0,6}}?{_READ_MATTER})\s+(?:is|are|was|were|remains?)\s+unread[\W_]*\Z"
     # Only an analysis decompiles, whatever it is that was not.
     rf"|\W*(?P<any>[^;:]{{0,200}}?)\s*\b{_NOT_DONE}(?:decompiled|disassembled){_TO_ITS_END}"
     rf"|\W*(?P<code>(?:[\w.'/-]+\s+){{0,6}}?(?:code|bod(?:y|ies)|listings?))\s+{_NOT_DONE}"
@@ -625,7 +627,9 @@ _NO_ANSWER = (
     rf"(?:(?:is|are|was|were|remains?|has\s+been)\s+{_ADVERBS}(?:not\s+(?:been\s+)?{_ADVERBS}{_ANSWERED}"
     r"|(?:an\s+)?open(?:\s+(?:question|point))?|un(?:known|clear|resolved|settled|determined"
     r"|established))"
-    rf"|(?:cannot|could\s+not|can\s+not)\s+be\s+{_ADVERBS}{_ANSWERED})"
+    # What cannot be recovered, resolved or named may be a finding on the file.
+    rf"|(?:cannot|could\s+not|can\s+not)\s+be\s+{_ADVERBS}"
+    r"(?:established|settled|determined|ascertained|known(?!\s+to\b)))"
 )
 _ANALYSIS = (
     r"(?:we|(?:the\s+)?(?:(?:static|available|analy[sz]ed)\s+)?(?:analysis|evidence|record|listings?"
@@ -685,6 +689,8 @@ _ON_A_CLAIM = re.compile(
     r"|validity|curves?|ciphers?|outcomes?|verdict)\b",
     re.IGNORECASE,
 )
+# What is said of a thing beside what is open on it: "the routine, which writes to the disk, …".
+_ASIDE = re.compile(r",\s+(?:an?|the|both|which|who|whose)\s", re.IGNORECASE)
 # A run: what happened in it, asked with a word of the past, or whether it can.
 _OF_WHAT = re.compile(r"\b(?:whether|what|which|how\s+(?:many|much))\b", re.IGNORECASE)
 _HAPPENED = re.compile(
@@ -708,6 +714,39 @@ _SAID_BY_A_TEXT = re.compile(
 )
 
 
+# The words of a question that name no behaviour: how the file came to the analysis, and what
+# says nothing of what the question is on.
+_ON_NOTHING = frozenset(
+    (
+        "arrived came context delivered delivery environment first found obtained origin "
+        "provenance reached received seen source surrounding vector "
+        "actually analysis carried code evidence file made performed place program read reason "
+        "record role sample used way"
+    ).split()
+)
+# The most characters an ending of a verb or a noun has ("ing").
+_ENDING = 3
+_ASKED_OF = re.compile(rf"\b(?:how|what|which|where|when|why|{_QUESTION_NOUN})\b", re.IGNORECASE)
+
+
+def asks_of_unsaid(text: str, said: Said) -> bool:
+    """Whether a question in ``text`` names what ``said`` does not: "why the sample stops the
+    backup service" tells that it does, and may be the one place that says so. A question on
+    "whether" tells nothing."""
+
+    def told(word: str) -> bool:
+        # In any of its forms: "dropped" where a text says "drops".
+        stem = word[: max(_STEM_FLOOR, len(word) - _ENDING)]
+        return word in _ON_NOTHING or said.holds(word) or f"{stem}*" in said.spellings
+
+    for clause in clauses_of(text):
+        about = _OPEN_END.sub("", clause)
+        asked = _ASKED_OF.search(about)
+        if asked and not all(map(told, content_words(about[asked.end() :]))):
+            return True
+    return False
+
+
 def leaves_unsettled(clause: str, *more: re.Pattern[str]) -> bool:
     """Whether ``clause`` says only that the analysis did not read something
     (:data:`_READING_GAP`) or that a question is open, asked as one (:data:`_QUESTION`) or put as
@@ -724,12 +763,13 @@ def leaves_unsettled(clause: str, *more: re.Pattern[str]) -> bool:
 
 def _says_more(clause: str) -> bool:
     """Whether what ``clause`` leaves open, read without the words that say so, is a claim, what
-    happened in a run, or hangs on a condition or on what a text says."""
+    happened in a run, holds an aside, or hangs on a condition or on what a text says."""
     about = _OPEN_END.sub("", clause)
     asked = _QUESTION.match(about)
     rest = about[asked.end() :] if asked else about
     return bool(
         _ON_A_CLAIM.search(rest)
+        or _ASIDE.search(rest)
         or _asks_of_a_run(about)
         or _OBSERVATION_FRAME.search(rest)
         or depends_or_is_said(rest)
@@ -861,7 +901,7 @@ class _Clauses:
     clauses the rewrite writes."""
 
     def __init__(self) -> None:
-        self.said: list[tuple[_Said, _Said]] = []
+        self.said: list[tuple[Said, Said]] = []
         self.seen: set[frozenset[str]] = set()
         self.index: dict[str, list[int]] = {}
 
@@ -870,12 +910,12 @@ class _Clauses:
         if words in self.seen:
             return
         self.seen.add(words)
-        self.said.append((_Said(words), _Said(_prefix_denied(clause))))
+        self.said.append((Said(words), Said(_prefix_denied(clause))))
         place = len(self.said) - 1
         for stem in {_stem(word) for word in words}:
             self.index.setdefault(stem, []).append(place)
 
-    def sharing(self, words: Iterable[str]) -> list[tuple[_Said, _Said]]:
+    def sharing(self, words: Iterable[str]) -> list[tuple[Said, Said]]:
         """The clauses sharing a word's beginning with ``words``, in the order they stand,
         at most :data:`_COMPARED_CLAUSES` of them; each posting is read until then."""
         found: set[int] = set()

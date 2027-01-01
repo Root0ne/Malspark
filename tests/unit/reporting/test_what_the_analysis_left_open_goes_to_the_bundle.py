@@ -37,6 +37,13 @@ from tests.unit.reporting.test_a_statement_rests_on_what_it_cites_and_is_told_wh
 )
 
 FOUND = "It opens the store [ev_0001]."
+# What the report says elsewhere, so that no question below is the one place for a word of it.
+ELSEWHERE = FlowStep(
+    order=1,
+    action="A routine drops a batch, jumps to an address, decodes texts, makes a key and looks up "
+    "the names it returns.",
+    voice="assessed",
+)
 
 
 def _moved(body: str, **fields: Any) -> MalwareReport:
@@ -88,7 +95,7 @@ def _body(report: MalwareReport) -> str:
     ],
 )
 def test_a_sentence_on_what_the_analysis_left_open_goes_whole(said: str) -> None:
-    report = _moved(f"{FOUND} {said} The store holds two keys.")
+    report = _moved(f"{FOUND} {said} The store holds two keys.", execution_flow=[ELSEWHERE])
     assert _body(report) == f"{FOUND} The store holds two keys."
     (row,) = report.open_points
     assert row.text == said
@@ -162,7 +169,7 @@ def test_a_sentence_on_what_the_analysis_left_open_goes_whole(said: str) -> None
     ],
 )
 def test_only_the_clause_at_the_end_goes(said: str, left: str, gone: str) -> None:
-    report = _moved(f"{FOUND} {said}")
+    report = _moved(f"{FOUND} {said}", execution_flow=[ELSEWHERE])
     assert _body(report) == f"{FOUND} {left}"
     assert [row.text for row in report.open_points] == [gone]
 
@@ -187,6 +194,18 @@ def test_the_finding_keeps_the_citation_at_the_end_unless_it_has_its_own() -> No
         "The server certificate is not verified.",
         "No encoded text was recovered.",
         "No packer is established.",
+        "No persistence rows were listed.",
+        "No network indicators were listed.",
+        "The contents of the encrypted files cannot be recovered.",
+        "The domain name cannot be resolved.",
+        "No key is stored, so the files cannot be recovered.",
+        "The names of the encrypted files are not shown by the sample.",
+        "The mail is unread.",
+        # What is said beside what is open.
+        "The code at the entry, a decryption loop, was not read.",
+        "The bytes, which hold a key, were not read.",
+        "The purpose of this routine, which writes to the boot sector, is not established.",
+        "How the loop, the last of three, is reached is not established.",
         # What a run did or did not show.
         "No flow of the sample was seen in either run.",
         "The sandbox recorded no file write.",
@@ -310,6 +329,22 @@ def test_a_statement_on_the_file_a_run_or_an_owner_stays(said: str) -> None:
     assert not report.open_points
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Why the sample stops the backup service is not established.",
+        "The record does not show how the sample disables recovery.",
+        "The purpose of the boot sector write is not established.",
+    ],
+)
+def test_a_question_on_a_behaviour_the_report_names_nowhere_else_stays(said: str) -> None:
+    alone = f"{FOUND} {said}"
+    assert _body(_moved(alone)) == alone
+    action = "The sample stops the backup service, disables recovery and writes the boot sector."
+    step = FlowStep(order=1, action=action, voice="assessed")
+    assert _body(_moved(alone, execution_flow=[step])) == FOUND
+
+
 def test_a_reading_is_told_from_a_doing() -> None:
     assert leaves_unsettled("the bytes were not read")
     assert not leaves_unsettled("the bytes are not read")
@@ -377,11 +412,21 @@ def test_what_is_set_apart_over_sentences_or_lines_is_not_touched(body: str) -> 
         "The gap matters for the verdict.",
         "Here the gap matters.",
         "Because of that gap the claim is a lead.",
+        "The act therefore is a lead.",
     ],
 )
 def test_a_sentence_the_next_one_points_back_to_stays(after: str) -> None:
     body = f"{FOUND} The callers were not read. {after}"
     assert _body(_moved(body)) == body
+
+
+@pytest.mark.parametrize(
+    ("after", "stays"),
+    [("This matters.", True), ("Therefore the act is a lead.", True), ("It ends.", False)],
+)
+def test_the_next_paragraph_may_point_back_too(after: str, stays: bool) -> None:
+    body = f"{FOUND} The callers were not read.\n\n{after}"
+    assert _body(_moved(body)) == (body if stays else f"{FOUND}\n\n{after}")
 
 
 def test_the_citations_of_a_sentence_that_goes_go_with_it() -> None:

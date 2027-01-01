@@ -9,9 +9,9 @@ says so, and keeps each on the report for the bundle's list.
 Everything else stays, and in doubt a sentence does: a caveat on a finding or a value, a
 behaviour denied, whether something worked in a run, what a program or a text says
 (``absence_answers.leaves_unsettled``), the last of a list of clauses, a quoted text, and what
-holds a value the report names nowhere else. A sentence stays as well where its text would be
-empty without it, or where the one after it points back to it. One pass over each text; no model
-is asked.
+holds a value, or asks of a behaviour, the report names nowhere else. A sentence stays as well
+where its text would be empty without it, or where the one after it points back to it. One pass
+over each text; no model is asked.
 """
 
 from __future__ import annotations
@@ -26,9 +26,11 @@ from malspark.reporting.absence_answers import (
     NOT_AT_HAND,
     NOTHING_SHOWN,
     STATING_VERB,
+    asks_of_unsaid,
     carries_negation,
     depends_or_is_said,
     leaves_unsettled,
+    said_of,
 )
 from malspark.reporting.models import MalwareReport, OpenPoint
 from malspark.reporting.sentence_ends import FACT_AFTER
@@ -106,9 +108,9 @@ _A_BRACKET = re.compile(r"[\[(]([^\[\]()\n]*)[\])]")
 # three others ("Because of this", "Only then"); and what points at all it said and so at the
 # clause at its end too.
 _AFTER = r"(?:[\w'-]+,?\s+){0,3}?"
-_THIS = r"this|that|these|those|such|them|then|the\s+gap"
+_THIS = r"this|that|these|those|such|them|then|therefore|thus|hence|the\s+gap"
 _ALL_SAID = (
-    rf"{_AFTER}(?:{_THIS})|both|neither|therefore|thus|hence|(?:even\s+)?so|otherwise|(?:as|in)\s+(?:a\s+)?"
+    rf"{_AFTER}(?:{_THIS})|both|neither|(?:even\s+)?so|otherwise|(?:as|in)\s+(?:a\s+)?"
     r"(?:result|consequence)|consequently|accordingly|still|yet|nevertheless|nonetheless"
     r"|the\s+(?:latter|former)"
 )
@@ -387,8 +389,11 @@ def _cuts(text: str, statements: Sequence[Statement], found: dict[int, _Cut]) ->
         if (
             cut is not None
             and following is not None
-            and "\n" not in text[one.end : following.start]
-            and (_POINTS_AT_ALL if cut.left else _POINTS_BACK).match(following.text)
+            and (
+                _POINTS_AT_ALL
+                if cut.left or "\n" in text[one.end : following.start]
+                else _POINTS_BACK
+            ).match(following.text)
         ):
             del found[n]
             cut = None
@@ -478,16 +483,21 @@ def move_open_points(report: MalwareReport, *, narrative_written: bool = True) -
     for (place, statements), found in zip(read, may_go, strict=True):
         stands.update(word.lower() for word in _words(place.subject))
         for n, one in enumerate(statements):
-            said = found[n].left if n in found else one.text
-            stands.update(word.lower() for word in _words(said))
+            left = found[n].left if n in found else one.text
+            stands.update(word.lower() for word in _words(left))
 
+    said = said_of(" ".join(stands))
     listed: dict[tuple[str, str, str], OpenPoint] = {}
     changed: dict[str, str] = {}
     standing: set[str] = set()
     texts: list[tuple[Place, str]] = []
     unsaid: list[tuple[Place, set[str]]] = []
     for (place, statements), found in zip(read, may_go, strict=True):
-        found = {n: cut for n, cut in found.items() if _values_in(cut.gone) <= stands}
+        found = {
+            n: cut
+            for n, cut in found.items()
+            if _values_in(cut.gone) <= stands and not asks_of_unsaid(cut.gone, said)
+        }
         cuts = _cuts(place.text, statements, found) if found else {}
         standing.update(one.text for n, one in enumerate(statements) if n not in cuts)
         if not cuts:
