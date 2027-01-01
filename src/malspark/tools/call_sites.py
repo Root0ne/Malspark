@@ -211,7 +211,8 @@ def decode(code: Code, at: int, is64: bool) -> Instruction | None:
             return None
         rel8 = int.from_bytes(code[at : at + 1], "little", signed=True)
         kind = "jump" if op == 0xEB else "branch"
-        return Instruction(at + 1 - start, "stop", target=(kind, rel8))
+        counted = frozenset({1}) if 0xE0 <= op <= 0xE2 else frozenset()
+        return Instruction(at + 1 - start, "stop", counted, target=(kind, rel8))
     if op in (0xC2, 0xCA):
         return Instruction(at + 2 - start, "stop")
     if op in (0xC3, 0xCB, 0xCC, 0xCE, 0xCF, 0xF1, 0xF4):
@@ -253,7 +254,7 @@ def decode(code: Code, at: int, is64: bool) -> Instruction | None:
         return Instruction(at - start, "other", frozenset({0} if op == 0x98 else {2}))
     if 0xA4 <= op <= 0xAF:
         imm = 1 if op == 0xA8 else immz if op == 0xA9 else 0
-        written = frozenset({0}) if op in (0xA8, 0xA9) else frozenset({0, 1, 6, 7})
+        written = frozenset() if op in (0xA8, 0xA9) else frozenset({0, 1, 6, 7})
         return Instruction(at + imm - start, "other", written if not rep else written | {1})
     if op in (0x9B, 0x9E, 0x9F, 0xF5, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xD7, 0x6C, 0x6D):
         return Instruction(at - start, "other", frozenset({0, 7}))
@@ -266,10 +267,10 @@ def decode(code: Code, at: int, is64: bool) -> Instruction | None:
     if 0x40 <= op <= 0x4F and not is64:
         return Instruction(at - start, "other", frozenset({op & 7}))
     if op in _ONE_BYTE_IMM8 and op not in _ONE_BYTE_MODRM:
-        written = frozenset({0}) if op < 0x40 or op in (0xE4, 0xE5, 0xD4, 0xD5) else frozenset()
+        written = frozenset({0}) if op < 0x38 or op in (0xE4, 0xE5, 0xD4, 0xD5) else frozenset()
         return Instruction(at + 1 - start, "other", written)
     if op in _ONE_BYTE_IMMZ and op not in _ONE_BYTE_MODRM:
-        written = frozenset({0}) if op < 0x40 else frozenset()
+        written = frozenset({0}) if op < 0x38 else frozenset()
         return Instruction(at + immz - start, "other", written)
     if op not in _ONE_BYTE_MODRM:
         return None
@@ -397,7 +398,7 @@ def _decode_two_byte(
     end = at + modrm_length + imm
     if end > len(code):
         return None
-    if op in _TWO_BYTE_NO_GPR_WRITE:
+    if op in _TWO_BYTE_NO_GPR_WRITE or (op == 0xBA and (modrm >> 3) & 7 == 4):
         return Instruction(end - start, "other")
     written = frozenset({reg}) | (frozenset({rm}) if mod == 3 else frozenset())
     written |= _unnamed_writes(op, three, mod)
@@ -826,7 +827,7 @@ _TWO_BYTE_READS = (
 # VEX-encoded stores, by opcode map: the rest of a VEX instruction's memory
 # operand is a source.
 _VEX_STORES = {
-    1: frozenset({0x11, 0x13, 0x17, 0x29, 0x2B, 0x7E, 0x7F, 0xD6, 0xE7}),
+    1: frozenset({0x11, 0x13, 0x17, 0x29, 0x2B, 0x7E, 0x7F, 0x91, 0xAE, 0xD6, 0xE7}),
     2: frozenset({0x2E, 0x2F, 0x8E}),
     3: frozenset({0x14, 0x15, 0x16, 0x17, 0x19, 0x1D, 0x39}),
 }

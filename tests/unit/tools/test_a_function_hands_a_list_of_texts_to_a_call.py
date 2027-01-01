@@ -205,10 +205,10 @@ class TestEveryPathToTheCall:
 
 # A call that is handed the program's name and gives a text and its length.
 MAKE = [_lea(RAX, DATA + PROGRAM[0]), _count(RBX, PROGRAM[1]), _call()]
-# Its result saved below the list, and put into the list's first entry.
-KEEP = [_store(RAX, 0), _store(RBX, 8)]
-TAKE = [_loaded(RDX, 0), _store(RDX, 0x10), _loaded(RDX, 8), _store(RDX, 0x18)]
-REST = [*_text(2, SECOND), *_hand(2, slot=0x10)]
+# Its result saved below the list, another value between them, and put into the list's first entry.
+KEEP = [_store(RAX, 8), _store(RBX, 0x10), _store(R8, 0x18)]
+TAKE = [_loaded(RDX, 8), _store(RDX, 0x20), _loaded(RDX, 0x10), _store(RDX, 0x28)]
+REST = [*_text(3, SECOND), *_hand(2, slot=0x20)]
 MADE = {"made_by": hex(BASE + CODE), "made_from": ["program"]}
 
 
@@ -219,50 +219,50 @@ class TestAValueAnEarlierCallMade:
 
     def test_it_may_be_saved_and_loaded_again(self) -> None:
         other = [_count(RAX, 1), _call()]
-        body = [FRAME, *MAKE, *KEEP, *other, *TAKE, *REST]
+        body = [WIDE, *MAKE, *KEEP, *other, *TAKE, *REST]
         assert _items(body) == [[MADE, "second part"]]
 
     def test_a_slot_stored_at_two_places_is_not_known(self) -> None:
         other = [_count(RAX, 1), _call()]
-        body = [FRAME, *MAKE, *KEEP, *other, *KEEP, *other, *TAKE, *REST]
+        body = [WIDE, *MAKE, *KEEP, *other, *KEEP, *other, *TAKE, *REST]
         assert _items(body) == [[None, "second part"]]
 
     def test_a_slot_not_stored_on_every_path_is_not_known(self) -> None:
         size = sum(len(emit(0)) for emit in KEEP)
-        body = [FRAME, *MAKE, _raw(bytes([0x74, size])), *KEEP]
+        body = [WIDE, *MAKE, _raw(bytes([0x74, size])), *KEEP]
         assert _items([*body, *TAKE, *REST]) == [[None, "second part"]]
 
     def test_a_slot_whose_address_is_handed_on_is_not_known(self) -> None:
-        handed = [_slot(RAX, 0), _call()]
-        body = [FRAME, *MAKE, *KEEP, *handed, *TAKE, *REST]
+        handed = [_slot(RAX, 8), _call()]
+        body = [DEEP, *MAKE, *KEEP, *handed, *TAKE, *REST]
         assert _items(body) == [[None, "second part"]]
 
     def test_a_slot_above_one_whose_address_is_handed_on_is_not_known(self) -> None:
         """What is handed the address of a slot may write what stands above it."""
-        handed = [_slot(RAX, 0x30), _call()]
-        body = [WIDE, *MAKE, *KEEP, *handed, *TAKE, *REST]
+        handed = [_slot(RAX, 0x40), _call()]
+        body = [DEEP, *MAKE, *KEEP, *handed, *TAKE, *REST]
         assert _items(body) == [[MADE, "second part"]]
         keep, take = (
-            [_store(RAX, 0x38), _store(RBX, 0x40)],
-            [_loaded(RDX, 0x38), _loaded(RBX, 0x40)],
+            [_store(RAX, 0x48), _store(RBX, 0x50)],
+            [_loaded(RDX, 0x48), _loaded(RBX, 0x50)],
         )
-        body = [WIDE, *MAKE, *keep, *handed, *take, _store(RDX, 0x10), _store(RBX, 0x18), *REST]
+        body = [DEEP, *MAKE, *keep, *handed, *take, _store(RDX, 0x20), _store(RBX, 0x28), *REST]
         assert _items(body) == [[None, "second part"]]
 
     def test_a_result_made_from_a_result(self) -> None:
-        again = [*MAKE, *KEEP, _loaded(RBX, 8), _loaded(RAX, 0), _call()]
-        body = [FRAME, *again, _store(RAX, 0x10), _store(RBX, 0x18), *REST]
+        again = [*MAKE, *KEEP, _loaded(RBX, 0x10), _loaded(RAX, 8), _call()]
+        body = [WIDE, *again, _store(RAX, 0x20), _store(RBX, 0x28), *REST]
         assert _items(body) == [[{**MADE, "made_from": [MADE]}, "second part"]]
 
     def test_a_register_the_code_did_not_set_for_the_call_is_not_said_as_given(self) -> None:
-        body = [FRAME, *MAKE, _call(), _store(RAX, 0x10), _store(RBX, 0x18), *REST]
+        body = [WIDE, *MAKE, _call(), _store(RAX, 0x20), _store(RBX, 0x28), *REST]
         assert _items(body) == [[{"made_by": MADE["made_by"]}, "second part"]]
 
 
 class TestACallBetweenTheStores:
     def test_one_handed_no_address_of_the_frame_writes_no_entry(self) -> None:
         between = [_count(RAX, 1), _call()]
-        body = [FRAME, *_text(0, FIRST), *between, *_text(1, SECOND), *_hand(2)]
+        body = [WIDE, *_text(1, FIRST), *between, *_text(2, SECOND), *_hand(2, slot=0x10)]
         assert _items(body) == [["first part", "second part"]]
 
     def test_one_handed_an_address_may_have_written_them(self) -> None:
@@ -620,11 +620,12 @@ class TestHowItIsStated:
         """The value is saved in one range and the list built in the other."""
         # The jump leads over the return of the first range and the callee's double.
         over = _raw(b"\xe9" + struct.pack("<i", 6))
-        head = [WIDE, _lea(RAX, DATA + E_FIRST), _store(RAX, 0x20), _call(), over]
+        saved = [_lea(RAX, DATA + E_FIRST), _store(RAX, 0x28), _store(R8, 0x30)]
+        head = [DEEP, *saved, _call(), over]
         tail = [
-            *(_loaded(RDX, 0x20), _store(RDX, 0x30)),
-            *(_lea(RAX, DATA + E_SECOND), _store(RAX, 0x38), _store_count(0, 0x40)),
-            *(_slot(RCX, 0x30), _call()),
+            *(_loaded(RDX, 0x28), _store(RDX, 0x38)),
+            *(_lea(RAX, DATA + E_SECOND), _store(RAX, 0x40), _store_count(0, 0x48)),
+            *(_slot(RCX, 0x38), _call()),
         ]
         image = _image([CALLEE, head, CALLEE, tail], ENDED)
         owners = [CODE, MAIN, image.function_starts[2], MAIN]

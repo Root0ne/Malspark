@@ -78,9 +78,10 @@ def _size(body: list[Emit]) -> int:
 
 
 # The list stands at 0x30, at the top of a frame of 0x58 bytes. Its first entry is the value a
-# test is about: put there from rax and rbx, or saved at 0x10 and taken from there.
+# test is about: put there from rax and rbx, or saved at 0x10 and taken from there. Another
+# value stands between the two: code that has the list's address may count down to there.
 PUT = [_store(RAX, 0x30), _store(RBX, 0x38)]
-KEEP = [_store(RAX, 0x10), _store(RBX, 0x18)]
+KEEP = [_store(RAX, 0x10), _store(RBX, 0x18), _store(R8, 0x20)]
 TAKE = [_loaded(RDX, 0x10), _store(RDX, 0x30), _loaded(RDX, 0x18), _store(RDX, 0x38)]
 LIST = [*_text(4, SECOND), *_hand(2, slot=0x30)[:-1], _to("own")]
 
@@ -193,6 +194,27 @@ class TestAFunctionThatOnlyCarriesAValue:
         body = [DEEP, _to("0"), _store(RAX, 0x20), _to("own"), _store(RAX, 0x28)]
         body += [_jump(0x74, out), *out, *PUT, *LIST]
         ((first, _second),) = _items(body, behind=[[*self.SWAP, _to("keeps"), *self.SWAP]])
+        assert first is None
+
+    def test_by_an_instruction_that_changes_nothing(self) -> None:
+        for code in (
+            "3d45230100",  # cmp eax, 0x12345
+            "a801",  # test al, 1
+            "480fbae001",  # bt rax, 1
+        ):
+            assert self._by_way_of(_raw(bytes.fromhex(code))) == _by("own")
+        for code in (
+            "4809c0",  # or rax, rax
+            "4883c000",  # add rax, 0
+            "4883e0ff",  # and rax, -1
+            "4989c4b805000000498d0424",  # mov r12, rax; mov eax, 5; lea rax, [r12]
+        ):
+            assert self._by_way_of(_raw(bytes.fromhex(code))) in (None, _by("own")), code
+
+    def test_handed_a_text_it_did_not_make_its_result_from_it(self) -> None:
+        keeper = [_raw(b"\x50\xb8\x01\x00\x00\x00\x58")]  # push rax; mov eax, 1; pop rax
+        handed = [_lea(RCX, DATA + PROGRAM[0]), _count(RDI, PROGRAM[1]), _to("0")]
+        ((first, _second),) = _items([DEEP, _to("own"), *handed, *PUT, *LIST], behind=[keeper])
         assert first is None
 
     def test_what_a_call_in_it_made_it_gives_back(self) -> None:
@@ -344,6 +366,21 @@ class TestASlot:
         handed = [_slot(RAX, 0x10), _to("own")]
         assert _first([_to("own"), *KEEP, *handed, *TAKE]) is None
 
+    def test_an_address_above_it_handed_on(self) -> None:
+        """An array is filled from its end too, down to where another value stands."""
+        for slot, said in (0x28, _by("own")), (0x20, None):
+            handed = [_slot(RAX, slot), _to("own")]
+            assert _first([_to("own"), *KEEP, *handed, *TAKE]) == said
+        # lea r8, [rsp+0x20]; mov r9, -1; mov [r8+r9*8], rdx
+        over = _raw(bytes.fromhex("4c8d44242049c7c1ffffffff4b8914c8"))
+        assert _first([_to("own"), *KEEP, over, *self.OTHER, *TAKE]) is None
+
+    def test_where_the_arguments_of_a_call_stand(self) -> None:
+        """They are the callee's to write."""
+        keep = [_store(RAX, 0), _store(RBX, 8), _store(R8, 0x20)]
+        take = [_loaded(RDX, 0), _store(RDX, 0x30), _loaded(RDX, 8), _store(RDX, 0x38)]
+        assert _first([_to("own"), *keep, *self.OTHER, *take]) is None
+
 
 class TestAPathOfOtherCode:
     """Another function's code writes a slot and branches back to where an edge of ours leads."""
@@ -385,8 +422,8 @@ class TestCodeThatDoesNotCountItsTexts:
 
     @staticmethod
     def _body(*value: Emit) -> list[Emit]:
-        second = [_lea(RDX, DATA + E_SECOND), _store(RDX, 0x38), _store_count(0, 0x40)]
-        return [DEEP, *value, _store(RAX, 0x30), *second, _slot(RCX, 0x30), _to("own")]
+        second = [_lea(RDX, DATA + E_SECOND), _store(RDX, 0x40), _store_count(0, 0x48)]
+        return [DEEP, *value, _store(RAX, 0x38), *second, _slot(RCX, 0x38), _to("own")]
 
     def _first(self, *value: Emit) -> Any:
         (items,) = _items(self._body(*value), ENDED)
@@ -412,6 +449,41 @@ class TestCodeThatDoesNotCountItsTexts:
         lost = [_to("own"), _raw(b"\x48\x89\xc1"), _to("keeps"), _raw(b"\x48\x89\xc8")]
         assert self._first(*lost) is None
 
+    def _kept_in(self, slot: int, *between: Emit) -> Any:
+        return self._first(_to("own"), _store(RAX, slot), *between, _loaded(RAX, slot))
+
+    def test_a_slot_a_callee_may_write(self) -> None:
+        """The room for its arguments, and what the code left below the stack pointer."""
+        other = [_store(R8, 0x30), _to("own")]
+        assert self._kept_in(0x28, *other) == _by("own")
+        assert self._kept_in(0x10, *other) is None
+        assert self._kept_in(0x20, *other) is None
+        below = _raw(b"\x50\x59"), _to("own"), _raw(b"\x48\x8b\x44\x24\xf8")  # push rax; pop rcx
+        assert self._first(_to("own"), *below) is None  # mov rax, [rsp-8]
+
+    def test_a_slot_that_is_written_over(self) -> None:
+        assert self._kept_in(0x28) == _by("own")
+        assert self._kept_in(0x28, _raw(b"\xc5\xf8\xae\x5c\x24\x28")) is None  # vstmxcsr [rsp+0x28]
+
+    @pytest.mark.parametrize(
+        ("keep", "over", "take"),
+        [
+            ("4889c5", "c4e2c9f7ed", "4889e8"),  # shlx rbp, rbp, rsi
+            ("4889c1", "e201cc", "4889c8"),  # rcx: loop +1; int3
+        ],
+    )
+    def test_a_register_that_is_written(self, keep: str, over: str, take: str) -> None:
+        kept = [_to("own"), _raw(bytes.fromhex(keep))]
+        assert self._first(*kept, _raw(bytes.fromhex(take))) == _by("own")
+        assert self._first(*kept, _raw(bytes.fromhex(over)), _raw(bytes.fromhex(take))) is None
+
+    def test_a_helper_that_writes_a_register_did_not_keep_it(self) -> None:
+        for helper, said in (b"\x31\xc9", _by("own")), (b"\xbb\x07\x00\x00\x00", None):
+            # mov rbx, rax; call; mov rax, rbx: over xor ecx, ecx and over mov ebx, 7
+            kept = [_to("own"), _raw(b"\x48\x89\xc3"), _to("0"), _raw(b"\x48\x89\xd8")]
+            ((first, _second),) = _items(self._body(*kept), ENDED, behind=[[_raw(helper)]])
+            assert first == said
+
 
 class TestOnX86:
     BASE = 0x400000
@@ -430,6 +502,25 @@ class TestOnX86:
         framed = b"\x55\x8b\xec", b"\x8b\x45\x0c"  # push ebp; mov ebp, esp; mov eax, [ebp+0xc]
         assert self._first(*framed) == said
 
+    def test_a_slot_a_call_s_result_may_have_come_back_in(self) -> None:
+        """Code that counts its texts hands results back where the arguments stood."""
+        text, program = (
+            (self.BASE + DATA + at).to_bytes(4, "little") for at in (SECOND[0], PROGRAM[0])
+        )
+        body = [
+            # sub esp, 0x60; mov [esp+0x14], text; mov [esp+0x18], 11
+            _raw(b"\x83\xec\x60\xc7\x44\x24\x14" + text + b"\xc7\x44\x24\x18\x0b\x00\x00\x00"),
+            _to("own"),
+            # mov eax, [esp+0x14]; mov ecx, [esp+0x18]; mov [esp+0x50], eax; mov [esp+0x54], ecx
+            _raw(b"\x8b\x44\x24\x14\x8b\x4c\x24\x18\x89\x44\x24\x50\x89\x4c\x24\x54"),
+            _raw(b"\xc7\x44\x24\x58" + text + b"\xc7\x44\x24\x5c\x0b\x00\x00\x00"),
+            _raw(b"\xc7\x04\x24" + program + b"\xc7\x44\x24\x04\x07\x00\x00\x00"),
+            # lea eax, [esp+0x50]; mov [esp+8], eax; the number of entries, and the room
+            _raw(b"\x8d\x44\x24\x50\x89\x44\x24\x08\xc7\x44\x24\x0c\x02\x00\x00\x00"),
+            *(_raw(b"\xc7\x44\x24\x10\x02\x00\x00\x00"), _to("own"), _raw(b"\x83\xc4\x60")),
+        ]
+        assert _items(body, COUNTED, is64=False) == [[None, "second part"]]
+
     def test_not_one_the_function_wrote(self) -> None:
         assert self._first(b"\x89\x4c\x24\x08", b"\x8b\x44\x24\x08") is None
         assert self._first(b"\x8b\x04\x24") is None  # the return address
@@ -444,14 +535,18 @@ class TestOnX86:
         ]
         assert _items(body, ENDED, is64=False) == [[_by("own"), "second part"]]
 
-    FRAMED = b"\x55\x8b\xec\x83\xec\x10"  # push ebp; mov ebp, esp; sub esp, 0x10
+    # push ebp; mov ebp, esp; sub esp, 0x18; mov [ebp-0x10], ecx: between the slot and the list
+    FRAMED = b"\x55\x8b\xec\x83\xec\x18\x89\x4d\xf0"
 
-    def _behind_a_call(self, *callee: Emit, before: bytes = b"") -> tuple[Any, Any]:
+    def _behind_a_call(
+        self, *callee: Emit, before: bytes = b"", after: bytes = b""
+    ) -> tuple[Any, Any]:
         """A result kept over a call in ebx, and in a slot."""
         second = (self.BASE + DATA + E_SECOND).to_bytes(4, "little")
         out = []
-        for keep, take in ((b"\x8b\xd8", b"\x8b\xc3"), (b"\x89\x45\xf0", b"\x8b\x45\xf0")):
-            body = [_raw(self.FRAMED + before), _to("own"), _raw(keep), _to("0"), _raw(take)]
+        for keep, take in ((b"\x8b\xd8", b"\x8b\xc3"), (b"\x89\x45\xec", b"\x8b\x45\xec")):
+            body = [_raw(self.FRAMED + before), _to("own"), _raw(keep), _to("0")]
+            body += [_raw(after + take)]
             body += [_raw(b"\x89\x45\xf4\xc7\x45\xf8" + second)]  # the list, from [ebp-0xc] on
             body += [_raw(b"\xc7\x45\xfc\x00\x00\x00\x00\x8d\x45\xf4\x50"), _to("own")]
             body += [_raw(b"\x83\xc4\x04")]
@@ -463,6 +558,11 @@ class TestOnX86:
         assert self._behind_a_call(_raw(b"\x31\xc9")) == (_by("own"), _by("own"))
         written = _raw(b"\xbb\x07\x00\x00\x00")  # mov ebx, 7
         assert self._behind_a_call(written) == (None, _by("own"))
+
+    def test_a_pop_into_a_slot_writes_it(self) -> None:
+        # lea esp, [ebp-0x18]; push edx; pop [esp+4]: the address is taken behind the pop
+        over = b"\x8d\x65\xe8\x52\x8f\x44\x24\x04"
+        assert self._behind_a_call(_raw(b"\x31\xc9"), after=over) == (_by("own"), None)
 
     def test_a_function_that_enters_a_handler_says_nothing_of_slots(self) -> None:
         chain = b"\x64\x89\x25\x00\x00\x00\x00"  # mov fs:[0], esp
@@ -488,6 +588,11 @@ class TestOnX86:
         ("0f01f9", True, {0, 1, 2, 7}),  # rdtscp
         ("660f3a63d30c", True, {1, 2, 3}),  # pcmpistri xmm2, xmm3, 12
         ("c4e260f3c8", True, {0, 1, 3}),  # blsr ebx, eax
+        ("3d45230100", True, set()),  # cmp eax, 0x12345
+        ("a801", True, set()),  # test al, 1
+        ("a945230100", True, set()),  # test eax, 0x12345
+        ("480fbae001", True, set()),  # bt rax, 1
+        ("e200", True, {1}),  # loop
     ],
 )
 def test_the_registers_an_instruction_writes(code: str, is64: bool, written: set[int]) -> None:
