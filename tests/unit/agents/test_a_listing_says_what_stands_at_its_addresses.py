@@ -1637,6 +1637,16 @@ class TestTheCallsThatNeverReturn:
         index = _ending_index(their_callers_with_a_handler=["0x401000"])
         assert "[ev_0024] states: ExitProcess. What" in _note(_ENDS_C, index=index, **asked)
 
+    def test_a_listing_asked_for_by_a_name_may_be_of_any_caller_with_a_handler(self) -> None:
+        rows = [
+            {"function": at, "offset": "0x1000", "direct": 1, "callees": ["0x402000"]}
+            for at in ("0x401000", "0x402200")
+        ]
+        shown = "void start(void)\n{\n  FUN_00402200();\n  FUN_00402000(1);\n}\n"
+        assert "0x402000 os.Exit" in _note(shown, index=_ending_index(rows=rows))
+        index = _ending_index(rows=rows, their_callers_with_a_handler=["0x401000"])
+        assert "never return" not in _note(shown, index=index)
+
     def test_a_long_listing_costs_no_more_than_it_is_long(self) -> None:
         for piece in ("f(", "a", "a::", " * ", "a * ", "'", "/*", "call "):
             assert_scales_grown(lambda n, p=piece: _ENDS_C + p * n, 20_000, _names_called, factor=4)

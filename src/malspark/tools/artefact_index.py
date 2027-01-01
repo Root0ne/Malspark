@@ -170,7 +170,13 @@ from malspark.tools.data_texts import (
     DataTexts,
     TextArray,
 )
-from malspark.tools.no_return import Routine, import_never_returns, is_a_return, never_return
+from malspark.tools.no_return import (
+    Routine,
+    import_never_returns,
+    is_a_return,
+    never_return,
+    stores,
+)
 from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
 from malspark.utils.answer_fields import cells as _cells_at
@@ -302,6 +308,8 @@ class _Graph:
     lists_unread: list[int] = field(default_factory=list)
     # The places after padding were not all looked at.
     padding_cut: bool = False
+    # The imports whose slot an instruction stores to: what a call through one reaches is open.
+    stored_to: set[str] = field(default_factory=set)
     # The functions that never return (``tools.no_return``).
     never_return: set[int] = field(default_factory=set)
     # Those of its callers a handler may bring back right behind the call.
@@ -655,7 +663,6 @@ class _Reader:
                 function.returns,
                 function.undecoded or function.shared,
                 any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
-                function.pops,
                 names.get(start, ""),
             )
             for start, function in self.graph.functions.items()
@@ -674,6 +681,7 @@ class _Reader:
             self._callee,
             jumps_to,
             own_table=self.table is not None,
+            stored_to=self.graph.stored_to,
         )
 
     def _read_lists(self) -> None:
@@ -905,6 +913,10 @@ class _Reader:
         taken = self._read_events(code, at, rva, ins, hashed)
         if taken is not None and taken != function.start and taken in self.known:
             function.taken.add(taken)
+        if ins.kind != "call" and stores(code, at, self.image.is64):
+            slot = self._slot_of(code, at, rva, ins)
+            if slot is not None and slot in self.imports:
+                self.graph.stored_to.add(self.imports[slot])
         if ins.kind != "call":
             data_target = _data_address(self.image, code, at, ins, rva + ins.length)
             if data_target is not None:
@@ -2045,8 +2057,9 @@ def index_image(
     if graph.handling:
         data[CALLERS_THAT_HANDLE] = [hex(base + start) for start in sorted(graph.handling)]
     called_imports = {name for f in graph.functions.values() for name in f.imports}
-    going_on = {_short_import(n) for n in called_imports if not import_never_returns(n)}
-    if ending := {_short_import(n) for n in called_imports if import_never_returns(n)} - going_on:
+    ends = {n for n in called_imports if import_never_returns(n)} - graph.stored_to
+    going_on = {_short_import(n) for n in called_imports - ends}
+    if ending := {_short_import(n) for n in ends} - going_on:
         data[IMPORTS_NEVER_RETURN] = sorted(ending)
     # The callees of every function that is no row, so the call graph is whole.
     data["other_callees"] = {

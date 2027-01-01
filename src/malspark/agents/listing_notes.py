@@ -683,14 +683,18 @@ def _ends_named(
 
     Each is one the function asked for (with none, a function named in the listing) calls, as
     the index states it, and the listing calls by its address, which ``read`` reads, or by its
-    name. None is a function where the caller may hold an exception handler, which may go on
-    right behind a call that raises. The program's own functions come first.
+    name. None is a function where the caller, any caller while the call asked for none, may
+    hold an exception handler, which may go on right behind a call that raises. The program's
+    own functions come first.
     """
     if not (held.never_return or held.imports_never_return):
         return ""
-    named = set(asked) or set(addresses)
+    asked = set(asked)
+    named = asked or set(addresses)
     callees = {c for a in named for c in held.calls.get(a, ()) if c != a and c in held.never_return}
-    callees.difference_update(*(held.calls.get(a, ()) for a in named & held.callers_that_handle))
+    handling = held.callers_that_handle
+    handling = handling & {*asked, *addresses} if asked else handling
+    callees.difference_update(*(held.calls.get(a, ()) for a in handling))
     imports = {
         n for a in named for n in held.imports_of.get(a, ()) if n in held.imports_never_return
     }

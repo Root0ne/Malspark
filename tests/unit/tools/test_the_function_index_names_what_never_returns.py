@@ -15,14 +15,16 @@ from typing import Any
 
 import pytest
 
-from malspark.tools import artefact_index
+from malspark.tools import artefact_index, pe_image
 from malspark.tools.no_return import import_never_returns
 
+from .synthetic_function_table import STRIDE, Program
 from .synthetic_pe import PDATA_RVA, RDATA_RVA, SECTION_ALIGNMENT, TEXT_RVA, SyntheticPE
 
 BASE = 0x140000000
 X86_BASE = 0x400000
 MAIN, MIDDLE, ENDER = TEXT_RVA, TEXT_RVA + 0x80, TEXT_RVA + 0x100
+LEAF, DEEP, LAST = TEXT_RVA + 0x180, TEXT_RVA + 0x200, TEXT_RVA + 0x280
 SIZE = 0x40
 # Unwind records in ``.rdata``: version 1 without a handler, and with one.
 PLAIN, HANDLED = RDATA_RVA + 0x380, RDATA_RVA + 0x390
@@ -105,11 +107,14 @@ class TestWhatIsNamed:
         program.go(MAIN).call(ENDER).call(MIDDLE).raw(b"\x90")
         assert {MIDDLE, ENDER} <= _named(program.read(tmp_path))
 
-    def test_an_x86_program_is_read_too(self, tmp_path: Path) -> None:
-        answer = _chain(_Program(is64=False)).read(
-            tmp_path, function_starts=_starts(MAIN, MIDDLE, ENDER)
-        )
-        assert _named(answer, X86_BASE) == {MIDDLE, ENDER}
+    def test_a_program_that_states_no_ranges_names_its_imports_alone(self, tmp_path: Path) -> None:
+        program = _chain(_Program(is64=False))
+        # Not even a loop without an end: a handler may lead out of it, and none is stated.
+        program.go(LEAF).raw(b"\xeb\xfe")
+        answer = program.read(tmp_path, function_starts=_starts(MAIN, MIDDLE, ENDER, LEAF))
+        assert artefact_index.NEVER_RETURN not in answer
+        assert artefact_index.CALLERS_THAT_HANDLE not in answer
+        assert answer[artefact_index.IMPORTS_NEVER_RETURN] == ["ExitProcess"]
 
 
 def _handler(program: _Program) -> None:
@@ -142,12 +147,19 @@ def _aborted_transaction(program: _Program) -> None:
     program.go(ENDER).raw(b"\xc7\xf8\x06\0\0\0").call_import("ExitProcess").raw(RET)
 
 
-LEAF, LAST = TEXT_RVA + 0x180, TEXT_RVA + 0x200
+def _reads_its_own_address(program: _Program) -> None:
+    # call to the next instruction, and the address it pushed taken off again.
+    program.go(ENDER).call(ENDER + 5).raw(b"\x58").call_import("ExitProcess")
 
 
-def _x86(program: _Program, tmp_path: Path, *starts: int) -> set[int]:
-    starts = starts or (MAIN, MIDDLE, ENDER)
-    return _named(program.read(tmp_path, function_starts=_starts(*starts)), X86_BASE)
+def _called_from_within(program: _Program) -> None:
+    # A call of the function whose return address is a place of its own.
+    program.go(ENDER).raw(b"\xeb\x05").call(ENDER).call_import("ExitProcess")
+
+
+def _takes_its_return_address(program: _Program) -> None:
+    # pop rax; call rax
+    program.go(ENDER).raw(b"\x58\xff\xd0").call_import("ExitProcess")
 
 
 class TestWhatIsNotSaid:
@@ -161,6 +173,9 @@ class TestWhatIsNotSaid:
             _breakpoint,
             _other_stack,
             _aborted_transaction,
+            _reads_its_own_address,
+            _called_from_within,
+            _takes_its_return_address,
         ],
     )
     def test_a_doubt_leaves_the_function_and_its_callers_out(
@@ -175,95 +190,123 @@ class TestWhatIsNotSaid:
         doubt(program)
         assert not {MIDDLE, ENDER} & _named(program.read(tmp_path))
 
-    def test_an_x86_function_that_sets_a_handler(self, tmp_path: Path) -> None:
-        program = _Program(is64=False)
-        # mov eax, fs:[0]
-        program.go(ENDER).raw(b"\x64\xa1\0\0\0\0").call_import("ExitProcess").raw(b"\x90" + RET)
-        program.go(MAIN).call(ENDER).raw(RET)
-        answer = program.read(tmp_path, function_starts=_starts(MAIN, ENDER))
-        assert not _named(answer, X86_BASE)
-
-    @pytest.mark.parametrize("name", ["_EH_prolog", "_SEH_prolog4", "__EH_prolog3_catch"])
-    def test_an_x86_function_that_calls_an_imported_prolog(self, tmp_path: Path, name: str) -> None:
-        program = _Program(is64=False, more=name)
-        program.go(ENDER).call_import(name).call_import("ExitProcess").raw(RET)
-        program.go(MIDDLE).call_import("ExitProcess").raw(RET)
-        program.go(MAIN).raw(b"\x74\x0a").call(ENDER).call(MIDDLE).raw(RET)
-        assert _x86(program, tmp_path) == {MIDDLE}
-
-    @pytest.mark.parametrize("imported", [True, False])
-    def test_an_x86_prolog_behind_a_jump(self, tmp_path: Path, imported: bool) -> None:
-        program = _Program(is64=False, more="_EH_prolog")
-        if imported:
-            slot = X86_BASE + program.slots["_EH_prolog"]
-            program.go(LEAF).raw(b"\xff\x25" + struct.pack("<I", slot))
-        else:
-            program.go(LEAF).raw(b"\x64\xa1\0\0\0\0\x64\x89\x25\0\0\0\0" + RET)
-        program.go(MIDDLE).call(LEAF, b"\xe9")
-        program.go(ENDER).call(MIDDLE).call_import("ExitProcess").raw(RET)
-        program.go(LAST).call_import("ExitProcess").raw(RET)
-        program.go(MAIN).raw(b"\x74\x0a").call(ENDER).call(LAST).raw(RET)
-        assert _x86(program, tmp_path, MAIN, MIDDLE, ENDER, LEAF, LAST) == {LAST}
-
-    @pytest.mark.parametrize(
-        ("more", "table"),
-        [
-            ("_Unwind_Resume", b""),
-            ("__gxx_personality_v0", b""),
-            # An entry of the table that names a personality, no import.
-            ("TerminateProcess", b"\x14\0\0\0\0\0\0\0\x01zPLR\0\x01\x7c\x08"),
-        ],
-    )
-    def test_an_x86_program_that_unwinds_by_tables(
-        self, tmp_path: Path, more: str, table: bytes
-    ) -> None:
-        def read(more: str, table: bytes) -> set[int]:
-            program = _chain(_Program(is64=False, more=more))
-            program.image.extra_sections.append((b".eh_fram", table + b"\0" * 64, 0x40000040))
-            return _x86(program, tmp_path)
-
-        assert read("TerminateProcess", b"") == {MIDDLE, ENDER}
-        assert not read(more, table)
-
-    @pytest.mark.parametrize(
-        ("is64", "code"),
-        [
-            (False, b"\x58" + RET),
-            (False, b"\x83\xc4\x04" + RET),
-            (False, b"\x8d\x64\x24\x04" + RET),
-            (True, b"\x48\x83\xc4\x08" + RET),
-            # Two return addresses and a jump over the one it kept.
-            (False, b"\x58\x59\xff\xe1"),
-        ],
-    )
-    def test_a_call_to_a_function_that_drops_its_return_address(
-        self, tmp_path: Path, is64: bool, code: bytes
-    ) -> None:
-        program = _Program(is64)
+    @staticmethod
+    def _behind(tmp_path: Path, write: Write) -> set[int]:
+        """What is named where MIDDLE ends the process behind a call to ENDER, and ENDER and
+        what ``write`` adds state no range, as a leaf of an x64 program does not."""
+        program = _Program()
         program.image.functions = program.image.functions[:2]
         program.go(ENDER).raw(b"\x90" + RET)
         program.go(MIDDLE).call(ENDER).call_import("ExitProcess").raw(RET)
         program.go(MAIN).raw(b"\x74\x05").call(MIDDLE).raw(RET)
-        base = BASE if is64 else X86_BASE
+        write(program)
+        return _named(program.read(tmp_path))
 
-        def read() -> set[int]:
-            given = {} if is64 else {"function_starts": _starts(MAIN, MIDDLE, ENDER)}
-            return _named(program.read(tmp_path, **given), base)
+    @pytest.mark.parametrize(
+        "code",
+        [
+            b"\x58" + RET,
+            b"\x41\x5c" + RET,
+            b"\x48\x83\xc4\x08" + RET,
+            b"\x48\x8d\x64\x24\x08" + RET,
+            # Two return addresses and a jump over the one it kept.
+            b"\x58\x59\xff\xe1",
+            # How high the stack is at the return is not stated.
+            b"\x48\x89\xcc" + RET,
+            b"\x48\x01\xc4" + RET,
+            # Nor where it goes on: no instruction of x64.
+            b"\x06",
+        ],
+    )
+    def test_a_call_to_a_function_that_may_drop_its_return_address(
+        self, tmp_path: Path, code: bytes
+    ) -> None:
+        assert self._behind(tmp_path, lambda program: None) == {MIDDLE}
+        assert not self._behind(tmp_path, lambda program: program.go(ENDER).raw(code) and None)
 
-        assert read() == {MIDDLE}
-        program.go(ENDER).raw(code)
-        assert not read()
-        # The same behind a jump to it.
-        program.go(ENDER).raw(b"\x90").call(LEAF, b"\xe9").go(LEAF).raw(code)
-        assert not read()
+        def behind_a_jump(program: _Program) -> None:
+            program.go(ENDER).raw(b"\x90").call(LEAF, b"\xe9").go(LEAF).raw(code)
+
+        assert not self._behind(tmp_path, behind_a_jump)
+
+    @pytest.mark.parametrize("links", [0, 1, 2])
+    def test_return_addresses_dropped_from_a_call_further_down(
+        self, tmp_path: Path, links: int
+    ) -> None:
+        def write(program: _Program) -> None:
+            chain = [ENDER, LEAF, DEEP, LAST][: links + 1]
+            for caller, called in zip(chain, chain[1:], strict=False):
+                program.go(caller).call(called).raw(RET)
+            program.go(chain[-1]).raw(b"\x48\x83\xc4" + bytes([8 * (links + 1)]) + RET)
+
+        assert not self._behind(tmp_path, write)
 
     def test_a_function_that_keeps_its_stack_even(self, tmp_path: Path) -> None:
-        program = _Program(is64=False)
-        # push, pop, a push the caller takes off again, and a return address moved and put back.
-        program.go(ENDER).raw(b"\x53\x6a\x01\x83\xc4\x04\x5b\x59\xff\xe1")
-        program.go(MIDDLE).call(ENDER).call_import("ExitProcess").raw(RET)
-        program.go(MAIN).raw(b"\x74\x05").call(MIDDLE).raw(RET)
-        assert _x86(program, tmp_path) == {MIDDLE}
+        # Two registers kept, a push taken off again, and a return address moved and put back.
+        even = b"\x41\x54\x53\x6a\x01\x48\x83\xc4\x08\x5b\x41\x5c\x59\xff\xe1"
+        write: Write = lambda program: program.go(ENDER).raw(even) and None  # noqa: E731
+        assert self._behind(tmp_path, write) == {MIDDLE}
+
+    def test_a_function_that_calls_and_states_no_range(self, tmp_path: Path) -> None:
+        def write(program: _Program) -> None:
+            program.go(ENDER).call_import("ExitProcess").raw(RET)
+
+        assert self._behind(tmp_path, write) == {MIDDLE}, "ENDER states no range"
+
+    def test_code_the_program_may_write(self, tmp_path: Path) -> None:
+        program = SyntheticPE(text=bytearray(0x200))
+        slots = program.imports_at(0x100, {"KERNEL32.dll": ["ExitProcess"]})
+        program.put("rdata", 0x380, b"\x01\0\0\0")
+        at = PDATA_RVA + SECTION_ALIGNMENT
+        code = b"\xff\x15" + struct.pack("<i", slots["ExitProcess"] - at - 6) + RET
+        program.functions = [(at, at + len(code), PLAIN)]
+        for flags, named in ((0x60000020, {at}), (0xE0000020, set())):
+            program.extra_sections = [(b".code", code, flags)]
+            target = tmp_path / "s.exe"
+            target.write_bytes(program.build())
+            assert _named(artefact_index.function_index(str(target))) == named
+
+    def test_code_behind_the_end_that_is_not_decoded(self, tmp_path: Path) -> None:
+        program = _chain(_Program())
+        assert _named(program.read(tmp_path)) == {MIDDLE, ENDER}
+        program.go(ENDER + 6).raw(b"\x0f\x0b\x06\x06")
+        assert not _named(program.read(tmp_path))
+
+    def test_code_at_bytes_another_section_names_too(self) -> None:
+        """The index reads such bytes once more and not again, so it does not know all calls."""
+        size = 0x1000
+        starts = [TEXT_RVA + size * at for at in range(3)]
+        image = pe_image.Image(
+            data=b"\xeb\xfe" + b"\x90" * (size - 2),
+            image_base=BASE,
+            is64=True,
+            size_of_image=TEXT_RVA + size * 3,
+            sections=[pe_image.Section(".t", s, size, 0, size, 0x60000020) for s in starts],
+            function_starts=starts,
+            function_ends=[start + size for start in starts],
+            function_owners=starts,
+        )
+        answer = artefact_index.index_image(image)
+        assert answer[artefact_index.SHARED_BYTES] == 1
+        assert _named(answer) == set(starts[:2])
+
+    @pytest.mark.parametrize(
+        "store",
+        [
+            b"\x48\x89\x05",  # mov [slot], rax
+            b"\x48\x87\x05",  # xchg [slot], rax
+            b"\x4c\x89\x05",  # mov [slot], r8
+        ],
+    )
+    def test_an_import_slot_the_program_stores_to(self, tmp_path: Path, store: bytes) -> None:
+        program = _chain(_Program())
+        # An instruction that only reads the slot takes nothing away.
+        program.go(MAIN + 0x20).call(program.slots["ExitProcess"], b"\x48\x8b\x05")
+        assert _named(program.read(tmp_path)) == {MIDDLE, ENDER}
+        program.go(MAIN).raw(b"\x90" * 2).call(program.slots["ExitProcess"], store).raw(RET)
+        answer = program.read(tmp_path)
+        assert not _named(answer)
+        assert artefact_index.IMPORTS_NEVER_RETURN not in answer
 
     def test_a_library_of_another_maker_may_export_the_name(self, tmp_path: Path) -> None:
         program = _Program(library="tools.dll")
@@ -289,11 +332,39 @@ class TestACallerWithAHandler:
         assert answer[artefact_index.CALLERS_THAT_HANDLE] == [hex(BASE + MAIN)]
         assert _named(answer) == {MIDDLE, ENDER}
 
-    def test_an_x86_caller_is_stated(self, tmp_path: Path) -> None:
-        program = _chain(_Program(is64=False))
-        program.go(MAIN).raw(b"\x64\xa1\0\0\0\0").call(MIDDLE).raw(RET)
-        answer = program.read(tmp_path, function_starts=_starts(MAIN, MIDDLE, ENDER))
-        assert answer[artefact_index.CALLERS_THAT_HANDLE] == [hex(X86_BASE + MAIN)]
+    def test_a_caller_without_a_range_is_stated(self, tmp_path: Path) -> None:
+        program = _chain(_Program())
+        program.image.functions = program.image.functions[1:]
+        answer = program.read(tmp_path, pe_info=("ev_0001", {"entry_point": MAIN}))
+        assert answer[artefact_index.CALLERS_THAT_HANDLE] == [hex(BASE + MAIN)]
+
+
+class TestAProgramWithItsOwnFunctionTable:
+    """A panic in one goes on behind a deferred call, which its names tell from another."""
+
+    @staticmethod
+    def _named(extra: str, behind: bytes = b"", more: str = "runtime.deferreturn") -> set[str]:
+        def call(at: int, name: str) -> bytes:
+            return b"\xe8" + struct.pack("<i", names.index(name) * STRIDE - at - 5)
+
+        names = ["main.main", "main.stop", extra, "os.Exit", more]
+        stop = call(STRIDE, extra) + call(STRIDE + 5, "os.Exit") + behind
+        bodies = [call(0, "main.stop") + RET, stop, RET, RET, RET]
+        program = Program(list(zip(names, bodies, strict=True)))
+        answer = artefact_index.index_image(
+            pe_image.parse(program.bytes()), pe_info=("ev_0001", {"entry_point": TEXT_RVA})
+        )
+        return {name for name in names if program.start(name) in _named(answer)}
+
+    def test_a_call_that_defers_nothing(self) -> None:
+        assert self._named("main.note") == {"main.main", "main.stop", "os.Exit"}
+
+    def test_a_deferred_call(self) -> None:
+        assert self._named("runtime.deferproc") == {"os.Exit"}
+
+    def test_a_return_behind_the_end_where_no_name_tells_a_deferred_call(self) -> None:
+        assert self._named("main.note", RET) == {"main.main", "main.stop", "os.Exit"}
+        assert self._named("main.note", RET, more="main.more") == {"os.Exit"}
 
 
 def _ladder(links: int) -> bytes:
@@ -353,7 +424,13 @@ def test_the_cost_stays_linear(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     [
         ("KERNEL32.dll!ExitProcess", True),
         ("api-ms-win-crt-runtime-l1-1-0.dll!exit", True),
+        ("api-ms-win-core-processthreads-l1-1-0!ExitProcess", True),
         ("ucrtbase.dll!abort", True),
+        ("MSVCR120D.dll!exit", True),
+        ("msvcrt!_exit", True),
+        ("kernel32hook.dll!ExitProcess", False),
+        ("msvcrtx.dll!exit", False),
+        ("msvcrt.dll.dll!exit", False),
         ("tools.dll!exit", False),
         ("kernel32 says\nthis.dll!ExitProcess", False),
         ("VCRUNTIME140.dll!_CxxThrowException", False),
