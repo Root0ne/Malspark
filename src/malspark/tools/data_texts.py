@@ -204,14 +204,15 @@ class CountReader:
 
     def reach(self, rva: int) -> None:
         """Go on at a branch's target with what stood at the branch, where the code between
-        made a call or ended the run; what that code placed since stands too."""
+        made a call or ended the run. The registers are the branch's only where that code
+        set none since: one of each would be an address and a count of two paths."""
         held = self.branched.pop(rva, None)
         if held is None or (held.epoch, held.runs) == (self.epoch, self.runs):
             return
         self.settle()
         self.epoch, self.versions, self.pushed = held.epoch, list(held.versions), held.pushed
-        for register, value in held.registers.items():
-            self.registers.setdefault(register, value)
+        if not self.registers:
+            self.registers.update(held.registers)
         for slot, value in reversed(held.slots):
             self.slots.setdefault(slot, value)
 

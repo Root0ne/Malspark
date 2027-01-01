@@ -340,6 +340,18 @@ class TestACountInTheCode:
         body = [COUNT_INDEXED, lea, _raw(b"\x75\x09"), CALL_NEXT, INDEXED]
         assert _texts(_rows(body, GO + GLUED)) == []
 
+    @pytest.mark.parametrize("loads", [True, False])
+    def test_an_address_and_a_count_of_two_paths_do_not_meet(self, loads: bool) -> None:
+        # The skipped code takes the address after a call; the other path holds a number in the
+        # register that is the count's there, loaded from memory or left by the call.
+        lea = _lea(0, DATA + len(GO) + TWO[0])
+        load = [_raw(b"\x48\x8b\x19")] if loads else []  # mov rbx, [rcx]
+        skipped = [CALL_NEXT, lea, *load]
+        size = sum(len(emit(0)) for emit in skipped)
+        body = [_count(3, 2), _raw(bytes([0x75, size])), *skipped]
+        body += [_store(0, 0x20), _store(3, 0x28)]
+        assert _texts(_rows(body, GO + GLUED)) == []
+
     def test_a_jump_over_the_other_side_ends_nothing_at_its_target(self) -> None:
         lea = _lea(10, DATA + len(GO) + TWO[0])
         body = [COUNT_INDEXED, _raw(b"\xeb\x05"), CALL_NEXT, lea, INDEXED]
