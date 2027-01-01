@@ -336,13 +336,17 @@ Each row holds, with the entry id that states each cell:
   as it came in (`handed_in`: its number, or its register in code that counts its
   texts); loaded from memory that one of these leads to (`read_from`); or one of two or
   three that paths bring to one place (`one_of`), each of them known. `value` is its
-  number where a function holds more than one: the same number is the same value, and
+  number where a function holds more than one, the number in braces of its calls as the
+  pack and the notes write them: the same number is the same value, and
   another number is one set at another place, be it equal or not. Where a value comes
   from stands where its number comes first. A call is named as what made a value only
   where the code of the function it calls leaves one of its own there: one that saves
   the registers and puts them back, only clears memory, or hands on what it was given or
   loaded, made nothing. Nothing is said of a slot of a function with an exception handler,
-  which may write it before the code goes on. A text of a section the program may write is given as the file holds it
+  which may write it before the code goes on, of one in which the arguments of a call
+  stand, which are the callee's to write, nor of one that an address the function hands on
+  may lead to: every slot above it, and those below down to the next one the function puts
+  a value of its own in. A text of a section the program may write is given as the file holds it
   (`text`, with `section_writable`), and `ends_at_null` marks a list a stored null
   ends where an entry that is no text may be null too: the list then ends there.
   In `before` and `made_from`, `null` stands in its place for one or more
@@ -511,7 +515,7 @@ punctuation mark no other text of it has, they stand before the others, and the 
 so. What the number of a value set at run time is stands in the head. The lines are written
 whole where together they take at most 1,500 characters each and fit the pack's room, else
 whole with less said of the values, first without what their makers call and hold, then of
-those alone that stand in a call, else whole without those calls and their values and with the
+those alone that stand in a call, then nothing but that they are not said here, else whole without those calls and their values and with the
 callers counted where that fits; else each is held
 to about 1,500
 characters, a text to 160 and a table's text to 60. A line that is whole but for those

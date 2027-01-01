@@ -11,8 +11,8 @@ here, so it reads the same everywhere::
 A text of one plain word stands as it is and any other in quotation marks. ``{1}`` is a value the
 file does not fix, at its place, and where it comes from is said once for the function
 (:meth:`CallWords.values`), the texts of what made it at the first value it made alone. A number
-is one value: the index numbers those a function hands on twice, and any other place has a number
-of its own, whatever stands there.
+is one value: one the index numbers, as it does those a function hands on twice, has the number
+its row gives it (``value``), and any other place has one above those, whatever stands there.
 
 Texts are joined with what stands beside them only where the value's maker is a routine the
 file's own function table names and its language documents to join its texts in order
@@ -57,7 +57,7 @@ VALUE_RE = re.compile(r"\{(\d+)\}")
 MADE_SAID = (
     "A {1} or {2} in a call is a value set at run time, at its place in the call as it is "
     "handed over; before the calls of its function stands where it comes from, as far as the code "
-    "shows it. "
+    "shows it. In your own text say what the value is, never its number. "
     "In one function the same number is the same value; two numbers may be equal or not. What "
     "was not read, a ? too, is one argument or more: it may be made, loaded, handed in or "
     "chosen among fixed texts while the program runs, or be fixed bytes that are no plain text; "
@@ -140,12 +140,13 @@ class CallWords:
         # A value the index numbers, by where it stands with its origin.
         self._full: dict[int, MadeFrom] = {}
         self._gather()
-        # What is joined of each numbered value, and by our numbers the values themselves with
+        # What is joined of each numbered value, and by their numbers the values themselves with
         # the words of what they were given.
         self._joined: dict[int, tuple[str | int, ...]] = {}
-        self._numbers: dict[int, int] = {}
-        self._values: list[MadeFrom | None] = []
-        self._given: list[tuple[_Word | None, ...]] = []
+        self._last = max(self._full, default=0)
+        self._values: dict[int, MadeFrom | None] = {}
+        self._given: dict[int, tuple[_Word | None, ...]] = {}
+        self._met: deque[int] = deque()
         self._calls: dict[HandedList, tuple[list[_Word], list[_Word]]] = {}
         for one in self._lists:
             self._calls[one] = [*map(self._word, one.before)], [*map(self._word, one.items)]
@@ -170,11 +171,12 @@ class CallWords:
 
     def _follow(self) -> None:
         """Read what the values met were given, those met there too."""
-        while len(self._given) < len(self._values):
-            value = self._values[len(self._given)]
+        while self._met:
+            number = self._met.popleft()
+            value = self._values[number]
             inner = () if value is None else (*value.given, value.read_from)
             words = [None if one is None else self._word(one) for one in inner]
-            self._given.append(tuple(words))
+            self._given[number] = tuple(words)
 
     def _word(self, item: _Item) -> _Word:
         return _Word(self._parts(item, 0))
@@ -225,13 +227,14 @@ class CallWords:
         return given if len(given) == count or (given[-1] is None and len(given) < count) else ()
 
     def _number(self, made: MadeFrom | None) -> int:
-        held = self._numbers.get(made.number) if made is not None and made.number else None
-        if held is not None:
-            return held
-        self._values.append(made)
-        if made is not None and made.number:
-            self._numbers[made.number] = len(self._values)
-        return len(self._values)
+        number = made.number if made is not None else 0
+        if not number:
+            self._last += 1
+            number = self._last
+        if number not in self._values:
+            self._values[number] = made
+            self._met.append(number)
+        return number
 
     def _name(self, by: str) -> str:
         at = _address(by)
@@ -272,10 +275,10 @@ class CallWords:
     def given(self, number: int) -> list[tuple[str | int, ...] | None]:
         """The same of what the call that made a value was given, ``None`` for what was not read;
         nothing of a value chosen."""
-        value = self._values[number - 1]
+        value = self._values[number]
         if value is None or value.chosen:
             return []
-        words = [word.parts if word else None for word in self._given[number - 1][:-1]]
+        words = [word.parts if word else None for word in self._given[number][:-1]]
         return [*words, None] if value.left_out else words
 
     def standing(self, calls: Iterable[HandedList]) -> list[int]:
@@ -306,7 +309,7 @@ class CallWords:
             number = queue.popleft()
             if number not in found and number not in told:
                 found[number] = None
-                queue.extend(n for word in self._given[number - 1] if word for n in word.numbers)
+                queue.extend(n for word in self._given[number] if word for n in word.numbers)
         return sorted(found)
 
     def told_before(self, calls: Iterable[HandedList], told: Collection[int]) -> list[int]:
@@ -315,7 +318,7 @@ class CallWords:
         calls = list(calls)
         met = set(self.standing(calls))
         for number in self.numbers(calls, told=told):
-            met.update(n for word in self._given[number - 1] if word for n in word.numbers)
+            met.update(n for word in self._given[number] if word for n in word.numbers)
         return sorted(met.intersection(told))
 
     def values(
@@ -368,7 +371,7 @@ class CallWords:
         ]
 
     def _makers(self, told: Collection[int]) -> set[str]:
-        values = (self._values[number - 1] for number in told)
+        values = (self._values[number] for number in told)
         return {value.by for value in values if value is not None and not value.chosen}
 
     def brief(self, numbers: Iterable[int]) -> str:
@@ -376,7 +379,7 @@ class CallWords:
         text: the address and the name of what made one."""
         alike: dict[str, list[int]] = {}
         for number in numbers:
-            value = self._values[number - 1]
+            value = self._values[number]
             if value is None:
                 said = _UNREAD
             elif value.chosen:
@@ -398,7 +401,7 @@ class CallWords:
     def _origin(self, number: int, quoted: _Quoted, made: set[str] | None = None) -> str:
         """Where a value comes from; what its maker calls and holds only where ``made``, the
         makers of which that is said, is given and has it not, which then has it too."""
-        value, words = self._values[number - 1], self._given[number - 1]
+        value, words = self._values[number], self._given[number]
         if value is None:
             return _UNREAD
         more = [f"{value.left_out} more"] if value.left_out else []
@@ -462,7 +465,7 @@ def values_headed(function: int) -> str:
     """What stands over the lines of a function's values in a note."""
     return (
         f"{VALUES.capitalize()} in {hex(function)}; each number is a value of its own, the same "
-        "wherever it stands:"
+        "wherever it stands. In your own text say what it is, never its number:"
     )
 
 

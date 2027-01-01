@@ -79,7 +79,7 @@ USED = WORDS[:3]
 CALLS = "Calls that are handed texts, the texts in their order."
 HEAD = (
     "Values set at run time in 0x401000; each number is a value of its own, the same wherever it "
-    "stands:\n"
+    "stands. In your own text say what it is, never its number:\n"
 )
 LINE = '0x401080 `program "first part of it" {1} {2}`\n'
 MADE = (
@@ -360,6 +360,18 @@ def test_a_value_is_said_once_in_a_conversation_and_keeps_its_number() -> None:
     assert "an argument of this function" not in two and MADE_SAID not in two
 
 
+def test_a_value_is_said_again_where_the_conversation_lost_the_note_that_said_it() -> None:
+    came, cleared = {"value": 1, "handed_in": "rax"}, [0]
+    lists = [_call(items=["first part of it", came]), _call(0x1090, items=[SECOND, came])]
+    held = program_map([_index(_row(F, lists))])
+    notes = ListingNotes(lambda: held, lambda: [], cleared=lambda: cleared[0])
+    assert "{1}: an argument of this function" in notes.note(_listing(), _code(*USED[:2]))
+    cleared[0] += 1
+    again = notes.note(_listing(), _code(USED[0], SECOND))
+    assert "{1}: an argument of this function" in again and MADE_SAID in again
+    assert "said above" not in again
+
+
 def test_a_number_told_before_another_function_s_says_whose_it_is() -> None:
     """Of two calls of one function with one value, told apart by a call of another function
     whose first value has the same number."""
@@ -410,11 +422,14 @@ def test_a_cut_text_counts_its_own_characters_alone() -> None:
     assert "(the first 199 of its 499 characters)" in note and "yyy{" not in note
 
 
-def test_the_lines_a_quoted_row_is_read_by_say_how_many_values_they_leave_out() -> None:
-    values = [{"made_by": f"GetThing{n}"} for n in range(23)]
-    (told,) = lists_told(program_map([_index(_row(F, [_call(items=[SECOND, *values])]))]))
-    assert "{20}: what GetThing19 gives back" in told and "GetThing20" not in told
-    assert told.endswith("\n3 more values not said here")
+def test_the_lines_a_quoted_row_is_read_by_hold_every_value_of_the_function() -> None:
+    calls = [
+        _call(0x1080 + n, items=[SECOND, *({"made_by": f"GetThing{n}{m}"} for m in range(23))])
+        for n in range(2)
+    ]
+    (told,) = lists_told(program_map([_index(_row(F, calls))]))
+    assert told.count("The calls of 0x401000: to 0x402000 tool.run: 0x") == 2
+    assert told.endswith("\n{46}: what GetThing122 gives back")
 
 
 def test_the_values_of_two_functions_stand_each_before_its_own_calls() -> None:
@@ -450,7 +465,8 @@ def test_values_each_made_of_the_one_before_cost_what_the_calls_do() -> None:
 
     def read(held: tuple[ListingNotes, LedgerEntry]) -> None:
         held[0].note(_listing(), _code(*USED))
-        assert all(len(line) < 3_500 for line in lists_told(program_map([held[1]])))
+        (told,) = lists_told(program_map([held[1]]))
+        assert all(len(line) < 200 for line in told.split("\n"))
 
     assert_scales(build, 300, read)
 

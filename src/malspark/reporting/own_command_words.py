@@ -282,12 +282,21 @@ def command_text(command: CodeCommand, room: int = COMMAND_CHARS) -> str:
 
 
 def _in_words(command: CodeCommand, room: int) -> str:
-    """A command as its words were handed over, cut at ``room`` characters; of a word a call
-    made, the text before what was not read: how the call joins the rest is not said."""
+    """A command as its words were handed over, ``…`` for each part the file does not fix, cut at
+    ``room`` characters."""
+    from malspark.analysis.program_map import FileText
     from malspark.utils.marked_cut import marked_cut
 
-    words = ("".join(word.partition(_GAP)[:2]) for word in command.words)
-    return marked_cut(_safe(" ".join([command.program, *words])), room)
+    words = [command.program, *command.words]
+    if command.written is not None and command.handed is not None:
+        words = [
+            "".join(
+                part if isinstance(part, str) and not isinstance(part, FileText) else _GAP
+                for part in parts
+            )
+            for parts in command.written.parts(command.handed)
+        ]
+    return marked_cut(_safe(" ".join(words)), room)
 
 
 def _values_told(command: CodeCommand, text: str, function: str) -> str:
@@ -297,7 +306,10 @@ def _values_told(command: CodeCommand, text: str, function: str) -> str:
     if command.written is None or not numbers:
         return ""
     shown, left = numbers[:VALUES_TOLD], len(numbers) - VALUES_TOLD
-    said = f"each number in braces is a value set at run time in {function}: "
+    said = (
+        f"each number in braces is a value set at run time in {function} (in your own text say "
+        "what it is, never its number): "
+    )
     said += _call_written(command.written.brief(shown))
     if left > 0:
         said += f"; where {left} more of these numbers {'come' if left > 1 else 'comes'} from "

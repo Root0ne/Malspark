@@ -203,6 +203,24 @@ class TestTheStyleCheck:
         (found,) = style_violations(payload)
         assert found.path == "steps[1].action"
 
+    def test_a_note_s_number_for_a_value_is_asked_about(self) -> None:
+        sentence = "It copies itself to the path built from {1} and drop.bmp."
+        (found,) = style_violations({"body": f"It sleeps. {sentence}"}, evidence="`tool {1}`")
+        assert found.code == PROCESS_WORDS_CODE and found.quoted == (sentence,)
+        assert "({1})" in found.message and "say what that value is" in found.message
+
+    @pytest.mark.parametrize(
+        "sentence",
+        [
+            "It runs `tool /on:{1} start` on each host.",
+            'It writes the line "{1} files, {2} bytes" into the log.',
+            "Each name matches [a-z]{8} and the key \\d{4}.",
+            "The layout is {0} in the code.",
+        ],
+    )
+    def test_a_quoted_number_or_a_pattern_s_count_is_not(self, sentence: str) -> None:
+        assert style_violations({"body": sentence}) == []
+
     def test_both_findings_are_kept_and_marked_where_they_stand(self) -> None:
         for code in (NUMERIC_CONFIDENCE_CODE, PROCESS_WORDS_CODE):
             assert code in KEPT_WITH_A_FINDING

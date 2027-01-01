@@ -660,7 +660,8 @@ class TestACallOfTheIndex:
             'gives back; 1 call to 0x402000 handed texts: 0x401080 `wmic /node:{1} call "run '
             'of {2}"`',
             "Values set at run time in 0x401000; each number is a value of its own, the same "
-            "wherever it stands:\n{2}: what 0x403000 gives back\nThe calls of 0x401000:\n"
+            "wherever it stands. In your own text say what it is, never its number:\n"
+            "{2}: what 0x403000 gives back\nThe calls of 0x401000:\n"
             'To 0x402000:\n0x401080 `wmic /node:{1} call "run of {2}"`',
         ],
     )
@@ -690,6 +691,45 @@ class TestACallOfTheIndex:
     )
     def test_with_another_value_or_none_of_its_texts_is_not(self, row: str) -> None:
         assert _checked(self._with_values(), row).note
+
+    def _of_two_calls(self) -> LedgerEntry:
+        cells = [
+            {"at": "0x401080", "callee": "0x402000", "items": ["first part", self.MADE[0]]},
+            {"at": "0x401090", "callee": "0x402000", "items": ["second part", self.MADE[1]]},
+        ]
+        row = {"function": "0x401000", "text_lists": [{"entries": 2, **cell} for cell in cells]}
+        held = {"image_base": "0x400000", "rows": [row]}
+        return _entry("function_index", held).model_copy(
+            update={"facts": facts_record("static", "function_index")}
+        )
+
+    @pytest.mark.parametrize(
+        ("values", "right"),
+        [
+            # Those of the function's other call, as a note and the pack's line have them together.
+            ("{1}: an argument of this function, as it came in (rax)", True),
+            (
+                "{1}: an argument of this function, as it came in (rax); {2}: what 0x403000 gives "
+                "back and 3 more not said here",
+                True,
+            ),
+            # What the lines say where the origin stands elsewhere.
+            ("{1}: said above for 0x401000", True),
+            ("{1}, {2}: said above for 0x401000", True),
+            ("{2}: what 0x403000 gives back; {1}: where it comes from is not said here", True),
+            ("values set at run time: where they come from is not said here", True),
+            ("{1}: said above for 0x403000", False),
+            ("{3}: said above for 0x401000", False),
+            ("{1}: what 0x403000 gives back", False),
+            ("values set at run time: where they come from is known", False),
+        ],
+    )
+    def test_with_any_value_line_of_its_function(self, values: str, right: bool) -> None:
+        for row in (
+            f'{values}; 2 calls to 0x402000 handed texts: 0x401080 `"first part" {{1}}`',
+            f'{values}\nThe calls of 0x401000:\nTo 0x402000:\n0x401090 `"second part" {{2}}`',
+        ):
+            assert (_checked(self._of_two_calls(), row) == RowCheck()) is right, row
 
     def test_words_of_its_own_stay_linear(self) -> None:
         def build(size: int) -> tuple[str, list[str]]:

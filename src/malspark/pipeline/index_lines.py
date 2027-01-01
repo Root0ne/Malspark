@@ -140,11 +140,13 @@ def bounded_text(value: Any, room: int, numbers: Numbers = ()) -> str:
 
 @dataclass(frozen=True)
 class _SaidOfValues:
-    """How much a line says of the values in its calls: what their makers call and hold, and
-    whether only those that stand in a call are said, not what those were given."""
+    """How much a line says of the values in its calls: what their makers call and hold,
+    whether only those that stand in a call are said, not what those were given, and whether
+    anything is."""
 
     makers_texts: bool = True
     in_calls_alone: bool = False
+    origins: bool = True
 
 
 _ALL_OF_VALUES = _SaidOfValues()
@@ -185,6 +187,7 @@ _TRIES = (
     _ALL_OF_VALUES,
     _SaidOfValues(makers_texts=False),
     _SaidOfValues(makers_texts=False, in_calls_alone=True),
+    _SaidOfValues(origins=False),
 )
 
 
@@ -262,6 +265,9 @@ def _value_groups(
 ) -> list[_Group]:
     """Where the values set at run time in the calls ``groups`` show come from, said once."""
     shown = [one for group in groups for one in group.calls[: group.shown]]
+    if not said_of.origins:
+        said = "where they come from is not said here" if words.standing(shown) else ""
+        return [_Group(f"{VALUES}: ", [said], shown=1)] if said else []
     numbers = words.numbers(shown, most=None if chars is None else ROW_VALUES)
     if said_of.in_calls_alone:
         numbers = words.standing(shown)
@@ -350,9 +356,9 @@ def _own_lines(
     room: int | None,
     read: ProgramMap,
 ) -> list[str]:
-    """The lines of the functions of the program's own: whole, else with less said of where the
-    values in their calls come from, else without the calls that are handed texts and the
-    callers' names, or each within its bound."""
+    """The lines of the functions of the program's own: whole, else with less or nothing said of
+    where the values in their calls come from, else without the calls that are handed texts and
+    the callers' names, or each within its bound."""
     most = OWN_LINE_CHARS * len(rows)
     if room is not None:
         most = min(most, room)

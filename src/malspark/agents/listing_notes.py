@@ -408,10 +408,6 @@ class _Fact:
     short: Callable[[], str] | None = None
 
 
-# How many values of one call a copy of its line may say behind it.
-_VALUES_BEHIND = 20
-# How far the values beyond those are counted.
-_VALUES_COUNTED = 200
 # What a conversation was told where it was told what the numbers in such a call are.
 _MARKS = ("marks", "")
 # The parts of a note in its order: what each is headed with, and what one and several of it
@@ -538,26 +534,21 @@ def _text_words(at: int, text: ProgramText, quotes: bool = True, most: int = MAX
 
 
 def lists_told(held: ProgramMap) -> Iterator[str]:
-    """Each call that is handed texts, for who reads a quoted one again (``extractors.told_rows``):
-    a line with its function, what it goes to and the call, as a note says it beside a listing and
-    the pack in its function's line; then the head of its values and a line for each, twice where
-    its maker's texts are said with it, and how many are left out."""
+    """The calls of each function that are handed texts, for who reads a quoted one again
+    (``extractors.told_rows``): a line for each with its function, what it goes to and the call, as
+    a note says it beside a listing and the pack in its function's line; then the head of the
+    function's values and a line for each, twice where its maker's texts are said with it."""
     for function, lists in held.lists_of.items():
-        words = CallWords.of(held, function)
+        words, lines = CallWords.of(held, function), []
         for one in lists:
             name = one.name or ("" if one.through else _callee_name(one.callee, held))
             to = callee_said(one, name, lambda n: _function_words(n, False))
-            lines = [f"The calls of {hex(function)}: {to}: {words.said(one)}"]
-            if numbers := words.numbers([one], most=_VALUES_BEHIND):
-                bare = words.lines(numbers, texts=False)
-                whole = [line for n in numbers for line in words.lines([n])]
-                lines += [values_headed(function), *dict.fromkeys([*bare, *whole])]
-                found = len(words.numbers([one], most=_VALUES_COUNTED))
-                if more := found - len(numbers):
-                    least = "at least " if found >= _VALUES_COUNTED else ""
-                    said = _counted(more, "more value", "more values")
-                    lines.append(f"{least}{said} not said here")
-            yield "\n".join(lines)
+            lines.append(f"The calls of {hex(function)}: {to}: {words.said(one)}")
+        if numbers := words.numbers(lists):
+            bare = words.lines(numbers, texts=False)
+            whole = [line for n in numbers for line in words.lines([n])]
+            lines += [values_headed(function), *dict.fromkeys([*bare, *whole])]
+        yield "\n".join(lines)
 
 
 def _opening(text: str) -> str:

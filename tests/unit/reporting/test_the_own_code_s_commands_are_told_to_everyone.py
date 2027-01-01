@@ -253,7 +253,8 @@ class TestNothingUntrueIsSaid:
         said = command_facts(entries)[0].text
         assert f"/TN {TASK} /TR {{1}}`" in said
         assert said.endswith(
-            "; each number in braces is a value set at run time in example.spread (0x401000): "
+            "; each number in braces is a value set at run time in example.spread (0x401000) (in "
+            "your own text say what it is, never its number): "
             "{1}: what a call "
             "gives back"
         )
@@ -264,7 +265,7 @@ class TestNothingUntrueIsSaid:
         for size in range(40, 60):
             items = ["/Create", "/TN", TASK, "/TR", "x" * size, made, made, "/SC", "ONCE"]
             (fact,) = command_facts([_index(("schtasks", items)), _run("sample.exe")])
-            command, said = fact.text.split("`")[1], fact.text.rpartition("(0x401000): ")[2]
+            command, said = fact.text.split("`")[1], fact.text.rpartition("its number): ")[2]
             shown = re.findall(r"\{\d+\}", command)
             assert "{" not in re.sub(r"\{\d+\}", "", command)
             assert shown == re.findall(r"\{\d+\}", said if shown else "")
@@ -282,13 +283,19 @@ class TestNothingUntrueIsSaid:
         service = next(one for one in facts if one.value == SERVICE)
         assert "{1}" in service.text and "gives back" in service.text
         assert service.qualifier.startswith(
-            f"the program's own code holds the command `sc \\\\… create {SERVICE} binPath="
+            f"the program's own code holds the command `sc … create {SERVICE} …` "
         )
         assert all("{" not in one.qualifier for one in facts)
         assert all("gives back" not in one.qualifier for one in facts)
         report = _report(f"The service {SERVICE} was not established.")
         (asked,) = [p for p in passages_of(report, entries=entries) if p.id.startswith("command.")]
         assert (asked.text, asked.qualifier) == (service.text, service.qualifier)
+
+    def test_what_the_report_may_say_has_no_text_a_maker_was_given(self) -> None:
+        made = {"made_by": "GetThing", "made_from": ["%s %s", "zz key", None]}
+        items = ["/Create", "/TN", TASK, "/TR", made, "/ST", {"made_by": "GetOther"}]
+        (fact,) = command_facts([_index(("schtasks", items)), _run("sample.exe")])
+        assert f"`schtasks /Create /TN {TASK} /TR … /ST …`" in fact.qualifier
 
     def test_a_key_s_default_value_has_no_name_to_ask_for(self) -> None:
         key = "HKEY_CURRENT_USER\\Software\\Example7731\\command"
@@ -339,7 +346,8 @@ class TestTheJudgeIsShownTheCommand:
         question, text, texts = self._asked(f"example.spread holds sc, create and {SERVICE}.")
         assert f"`sc {{1}} create {SERVICE} {{2}}`" in question.own_commands[0]
         assert question.own_commands[0].endswith(
-            "; each number in braces is a value set at run time in that function: "
+            "; each number in braces is a value set at run time in that function (in your own text "
+            "say what it is, never its number): "
             "{1}, {2}: each what a call gives back"
         )
         assert question.own_commands[0] in text

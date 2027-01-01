@@ -225,3 +225,10 @@ class TestHostileImagesThroughTheTool:
     def test_references_into_one_long_text(self, server: Any, tmp_path: Path) -> None:
         answer = _served(server, tmp_path, hostile._into_one_run, 10_000)
         assert answer["total"] == 1
+
+
+def test_the_description_says_what_each_field_of_a_value_set_at_run_time_is(server: Any) -> None:
+    said = " ".join((server.function_index.__doc__ or "").split())
+    for field in ("made_by", "made_from", "handed_in", "read_from", "one_of", "value"):
+        assert f"``{field}``" in said
+    assert "``value`` is its number in the function, the ``{n}`` of a call" in said

@@ -52,6 +52,9 @@ _OWN_WORDS = 16
 _VALUE_RE = re.compile(r"\{\d+\}")
 # Where a row begins to say where values come from, and how the pack counts the calls it lists.
 _VALUES_TOLD_RE = re.compile(r"(?<![^\s,;(.\u2026])(?P<numbers>\{\d+\}(?:, \{\d+\})*): ")
+# What a line says of values where it does not say where they come from.
+_NOT_SAID_RE = re.compile(r"where (?:it comes|they come) from is not said here")
+_MORE_NOT_SAID_RE = re.compile(r" and \d+ more not said here$")
 _CALLS_COUNTED_RE = re.compile(r"(?<!\S)\d+ calls? (?=(?:to|through) )")
 _HANDED_RE = re.compile(r" handed texts: ")
 _WORD_RE = re.compile(r"\w")
@@ -347,22 +350,26 @@ def tells_a_line(row: str, lines: Iterable[str]) -> bool:
     of its own in angle brackets may stand for one value the line has by its number. Without
     a text behind that address the row says nothing of what the call is given.
 
-    Where the values of a call come from stands in lines of its own below it
-    (``listing_notes.lists_told``). A row may tell that of some of them, before the call or behind
-    it; each is read beside its value alone, so the words of a helper are none of the call's."""
+    The calls of one function may stand together, and below them in lines of its own where its
+    values come from (``listing_notes.lists_told``). A row may tell that of some of them, before the
+    call or behind it, or that a note above said it; each is read beside its value alone, so the
+    words of a helper are none of the call's."""
     said = _plain(row)
     parts = _parts_of(said)
     if sum(map(len, parts)) < LEAST_TOLD_CHARS:
         return False
-    for line in lines:
-        call = line.partition(" `")[0].rpartition(" ")[2]
-        if call not in said:
-            continue
-        told, *values = map(_plain, line.split("\n"))
-        if _gives(said, call) and _in_order(parts, told):
-            return True
-        if values and _told_apart(said, call, told, values):
-            return True
+    for block in lines:
+        calls, head, values = block.partition(f"\n{VALUES.capitalize()} in ")
+        below = [_plain(one) for one in f"{head}{values}".split("\n")[1:]]
+        for line in calls.split("\n"):
+            call = line.partition(" `")[0].rpartition(" ")[2]
+            if call not in said:
+                continue
+            told = _plain(line)
+            if _gives(said, call) and _in_order(parts, told):
+                return True
+            if below and _told_apart(said, call, told, below):
+                return True
     return False
 
 
@@ -385,6 +392,7 @@ def _told_apart(row: str, call: str, told: str, values: list[str]) -> bool:
     to = told.partition(f" {call} ")[0]
     function, _mark, callee = to.partition(": ")
     begins = [one for one in (to, function, callee, call) if one]
+    above = f"said above for {function.rpartition(' ')[2]}"
     marks = "|".join(re.escape(one) for one in (VALUES, *begins))
     found = list(re.finditer(rf"{_VALUES_TOLD_RE.pattern}|(?<!\w)(?:{marks})(?!\w)", row))
     places = [0, *(one.start() for one in found), len(row)]
@@ -392,11 +400,13 @@ def _told_apart(row: str, call: str, told: str, values: list[str]) -> bool:
     for one, end in zip(found, places[2:], strict=True):
         part = row[one.start() : end].strip(" ,;.")
         if one["numbers"]:
-            if not _value_told(one["numbers"], row[one.end() : end].strip(" ,;."), values):
+            origin = row[one.end() : end].strip(" ,;.")
+            if not _value_told(one["numbers"], origin, values, above):
                 return False
         elif one[0] == VALUES:
             # The pack's line has the function's address before it, a note has it in the head.
-            if part.rstrip(":") != VALUES and part != head:
+            said = part.removeprefix(VALUES).strip(": ")
+            if said and part != head and not _NOT_SAID_RE.fullmatch(said):
                 return False
         else:
             of_call.append(part)
@@ -405,11 +415,16 @@ def _told_apart(row: str, call: str, told: str, values: list[str]) -> bool:
     return call in given and _gives(given, call) and _in_order(of_call, told)
 
 
-def _value_told(numbers: str, origin: str, values: Iterable[str]) -> bool:
-    """Whether each of ``numbers`` has a line of ``values`` that holds ``origin``."""
+def _value_told(numbers: str, origin: str, values: Iterable[str], above: str) -> bool:
+    """Whether each of ``numbers`` has a line of ``values`` that holds ``origin``, or any where that
+    only says that the origin stands ``above``, or not here."""
+    origin = _MORE_NOT_SAID_RE.sub("", origin)
+    elsewhere = origin == above or _NOT_SAID_RE.fullmatch(origin) is not None
     parts = _parts_of(origin.removeprefix("each ") if "," in numbers else origin)
     for number in numbers.split(", "):
         lines = [one for one in values if number in one.partition(": ")[0].split(", ")]
+        if elsewhere and lines:
+            continue
         if not any(_in_order(parts, one.partition(": ")[2]) for one in lines):
             return False
     return bool(parts)

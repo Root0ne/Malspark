@@ -669,14 +669,14 @@ class TestHowItReads:
         read = {"read_from": {"made_by": "CreateFileW"}}
         one = {"one_of": ["a b", {"value": 2}]}
         (said,), values = self._said([given, read, one, None])
-        assert said == "{1} {2} {3} {4}"
+        assert said == "{3} {4} {5} {6}"
         assert values.split("; ") == [
-            '{1}: what 0x9000 gives back, given "%s", {5}, ?',
-            "{2}: read from memory that {6} leads to",
-            '{3}: by the path taken: `"a b"` or `{7}`',
-            "{4}, {7}: where it comes from was not read",
-            "{5}: an argument of this function, as it came in (rax)",
-            "{6}: what CreateFileW gives back",
+            "{2}, {6}: where it comes from was not read",
+            '{3}: what 0x9000 gives back, given "%s", {7}, ?',
+            "{4}: read from memory that {8} leads to",
+            '{5}: by the path taken: `"a b"` or `{2}`',
+            "{7}: an argument of this function, as it came in (rax)",
+            "{8}: what CreateFileW gives back",
         ]
 
     def test_a_named_joiner_s_texts_stand_as_they_are_run(self) -> None:
@@ -693,7 +693,7 @@ class TestHowItReads:
     def test_the_same_text_given_back_is_no_value(self) -> None:
         held = {"value": 2, "made_by": "0x9000"}
         (said,), values = self._said([self._joined(self.SAME, held, value=1), {"value": 1}, "b"])
-        assert said == "{1} {1} b" and values == "{1}: what 0x9000 gives back"
+        assert said == "{2} {2} b" and values == "{2}: what 0x9000 gives back"
         (said,), _values = self._said([self._joined(self.SAME, "a")])
         assert said == "a"
 
@@ -746,11 +746,14 @@ class TestHowItReads:
         _said, values = self._said([{"made_by": self.FORMAT}])
         assert values == f"{{1}}: what {self.FORMAT} lib.Format gives back"
 
-    def test_numbers_are_given_in_the_order_the_values_are_met(self) -> None:
+    def test_a_number_is_the_index_s_own_and_any_other_value_has_one_above_those(self) -> None:
         first, second = {"value": 9, "made_by": "0x9000"}, {"value": 4, "handed_in": "rbx"}
-        said, values = self._said([first, second], [{"value": 4}, {"value": 9}])
-        assert said == ["{1} {2}", "{2} {1}"]
-        assert values.startswith("{1}: what 0x9000") and "{2}: an argument" in values
+        said, values = self._said([None, first, second], [{"value": 4}, {"value": 9}, None])
+        assert said == ["{10} {9} {4}", "{4} {9} {11}"]
+        assert values == (
+            "{4}: an argument of this function, as it came in (rbx); {9}: what 0x9000 gives back; "
+            "{10}, {11}: where it comes from was not read"
+        )
 
     def test_two_places_are_two_numbers_told_together(self) -> None:
         made = {"made_by": self.FORMAT, "made_from": ["15:04"]}

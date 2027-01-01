@@ -426,11 +426,12 @@ class TestTheProgramsOwnFunctionsStandFirst:
 
         whole = len(line(1)) - 1
         # As the text beside them grows: whole, without the maker's texts, the values of the calls
-        # alone, and only then no call.
-        said = [line(OWN_LINE_CHARS - whole + over)[:] for over in (-10, 60, 200, 1_000)]
-        assert ["y0y0" in one for one in said] == [True, False, False, False]
-        assert ["zzz" in one for one in said] == [True, True, False, False]
-        assert ["handed texts: 0x407010" in one for one in said] == [True, True, True, False]
+        # alone, the calls without them, and only then no call.
+        said = [line(OWN_LINE_CHARS - whole + over) for over in (-10, 60, 200, 360, 1_000)]
+        assert ["y0y0" in one for one in said] == [True, False, False, False, False]
+        assert ["zzz" in one for one in said] == [True, True, False, False, False]
+        assert ["handed texts: 0x407010" in one for one in said] == [*[True] * 4, False]
+        assert "set at run time: where they come from is not said here; 1 call to" in said[3]
         assert "{1}: what 0x409000 gives back, given {2}; {2}: what 0x409000" in said[1]
         assert (
             "{1}: what 0x409000 gives back, given {2}; {2}: where it comes from is not said here; "
