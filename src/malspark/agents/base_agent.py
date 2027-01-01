@@ -4560,12 +4560,9 @@ def _ledger_run_state(agent: Any) -> str:
         listings = [e for e in BaseAnalyst._listings_now(agent) if _row_id(e) not in held]
         if not added and not listings:
             return body
-        from malspark.agents.own_code import own_code_line, own_code_of_ledger
-        from malspark.pipeline.run_state import render_run_state
+        from malspark.pipeline.run_state import code_lines, render_run_state
 
-        if not added and own_code_line(own_code_of_ledger(rows)) == own_code_line(
-            own_code_of_ledger([*rows, *listings])
-        ):
+        if not added and code_lines(rows) == code_lines([*rows, *listings]):
             return body
         state = {**source, "evidence_ledger": [*rows, *added]}
         return render_run_state(state, listings=listings) or body

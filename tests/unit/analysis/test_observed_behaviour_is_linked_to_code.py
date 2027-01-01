@@ -275,7 +275,7 @@ class TestThePackLine:
             f'mutex "{pack_escaped(MUTEX)}" (mutex:1) held at [ev_0007] decoded blob file 0x3010 '
             '(".data", xor8, ascii) in function 0x1180'
         ) in line
-        assert f'domain "{DOMAIN}" (net:1) observed only' in line
+        assert line.endswith(f'; held nowhere in it: domain "{DOMAIN}" (net:1)')
 
     def test_the_line_takes_only_the_room_it_is_given(self) -> None:
         many = [f"Global\\m{i}" for i in range(400)]
@@ -384,7 +384,9 @@ class TestThePackStep:
         assert entry.structured["functions"] == {"entry": "ev_0002", "tool": "function_index"}
         lines = render_pack(pack.recorder.entries, 0).splitlines()
         (line,) = [one for one in lines if one.startswith(f"[{entry.id}] ")]
-        assert line.startswith(f"[{entry.id}] behaviour to code: 2 values the sandbox observed")
+        assert line.startswith(
+            f"[{entry.id}] behaviour to code: 1 of the 2 values the sandbox observed stands"
+        )
         assert "in function 0x2000" in line
 
     def test_no_sandbox_report_records_nothing(self, tmp_path: Any) -> None:

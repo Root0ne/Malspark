@@ -26,7 +26,12 @@ from malspark.analysis import evidence_roots
 from malspark.core import config as config_module
 from malspark.core.config import MCPServerConfig, Settings
 from malspark.pipeline import triage_pack
-from malspark.pipeline.triage_pack import A_MATCH_IS_A_LEAD, PIPELINE, ServerAnswer
+from malspark.pipeline.triage_pack import (
+    A_MATCH_IS_A_LEAD,
+    PIPELINE,
+    ServerAnswer,
+    _over_functions,
+)
 from malspark.schemas.evidence import LedgerEntry
 from malspark.tools import artefact_index, crypto_constants, string_blobs
 
@@ -86,10 +91,17 @@ def _swapped(tmp_path: Path, *steps: dict[str, Any]) -> Any:
 @pytest.mark.usefixtures("settings")
 class TestASwappedMatchersLine:
     TWO_RULES = (
-        "RuleMatch: 2 rules matched over 3 functions (hash data with CRC32 @ 0x1200, "
-        "contains a loop @ 0x1100); each rule @ the offsets from the image base where it matched"
+        "RuleMatch: 2 rules matched over the 3 functions it found before the analysis "
+        "(hash data with CRC32 @ 0x1200, contains a loop @ 0x1100); each rule @ the offsets "
+        "from the image base where it matched"
         f"; {A_MATCH_IS_A_LEAD}"
     )
+
+    def test_library_functions_it_found_are_said_to_be_left_out(self) -> None:
+        found = {"function_starts": ["0x1", "0x2"], "library_functions": [{"address": "0x2"}]}
+        assert _over_functions(found) == (
+            " over the 1 function it found before the analysis, library functions left out"
+        )
 
     def test_its_declared_renderer_shows_its_rules_not_none(self, tmp_path: Path) -> None:
         result = _swapped(tmp_path, {**SWAPPED_MATCHER, "renderer": "capability_rules"})
@@ -107,7 +119,8 @@ class TestASwappedMatchersLine:
         assert line == f"[{match.id}] {self.TWO_RULES}"
         # The shipped line's shape: a count, each rule where it matched.
         assert capa.split(": ", 1)[1].startswith(
-            "1 rule matched over 2 functions (hash data with CRC32 @ 0x1200)"
+            "1 rule matched over the 2 functions it found before the analysis "
+            "(hash data with CRC32 @ 0x1200)"
         )
 
     def test_the_techniques_it_asserts_are_shown(self, settings: Settings, tmp_path: Path) -> None:

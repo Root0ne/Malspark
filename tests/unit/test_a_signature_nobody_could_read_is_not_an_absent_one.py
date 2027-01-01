@@ -47,7 +47,7 @@ class TestWhatWasReadIsSaidAsBefore:
         answer = {"format": "pe", "authenticode": {"present": False}}
 
         assert signed_words(_signing(answer)) == "no"
-        assert triage_pack._signature(answer) == "none"
+        assert triage_pack._signature(answer) == "none in the file"
         assert triage_pack._carries_signature(answer) is False
 
     def test_a_format_with_no_signing_scheme(self) -> None:

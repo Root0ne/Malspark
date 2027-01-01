@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from malspark.pipeline.detonations import platform_reads
-from malspark.pipeline.triage_pack import _render_entries
+from malspark.pipeline.triage_pack import SERVICE_S_NAMES, _render_entries
 from malspark.providers.sandbox_tools import sandbox_signatures
 from malspark.schemas.evidence import LedgerEntry
 from tests.large_detonation import CAPE, OWN, document, entry, further, mark
@@ -97,7 +97,9 @@ def test_a_signature_the_launch_arguments_asked_for_says_so_beside_its_name() ->
     answer = sandbox_signatures(
         report, normalised_by=CAPE, launched={"launched_with": "-run cmd.exe /c echo x"}
     )
-    assert "1 signatures (runs (asked for by the launch arguments))" in _line(answer)
+    assert f"1 signatures{SERVICE_S_NAMES} (runs (asked for by the launch arguments))" in _line(
+        answer
+    )
 
 
 def test_counting_them_scales_with_the_signatures() -> None:

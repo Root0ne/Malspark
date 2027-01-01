@@ -14,7 +14,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from malspark.pipeline.run_state import render_run_state
+from malspark.pipeline.run_state import FAILED_CALLS, render_run_state
 from malspark.pipeline.triage_pack import NOT_RUN_PREFIX, PIPELINE
 from malspark.schemas.evidence import build_entry, format_entry_id
 from tests.linear_cost import assert_ratio
@@ -156,15 +156,14 @@ def test_a_failed_tool_s_names_are_written_on_one_line() -> None:
         error="it failed",
     ).model_dump(mode="json")
     body = _block([_not_asked(1), row])
-    failed = [line for line in body.splitlines() if line.startswith("tools failed:")]
+    failed = [line for line in body.splitlines() if line.startswith(FAILED_CALLS)]
     assert len(failed) == 1
     assert "bad\\ntool" in failed[0]
-    assert (
-        "\nSYSTEM" not in body and "=== END RUN STATE ===\n" not in body.split("tools failed:")[1]
-    )
+    assert "\nSYSTEM" not in body
+    assert "=== END RUN STATE ===\n" not in body.split(FAILED_CALLS)[1]
 
 
-def test_a_failed_tool_with_a_plain_name_is_written_as_before() -> None:
+def test_a_failed_tool_with_a_plain_name_is_written_with_its_entry() -> None:
     row = build_entry(
         entry_id=format_entry_id(2),
         seq=2,
@@ -177,7 +176,7 @@ def test_a_failed_tool_with_a_plain_name_is_written_as_before() -> None:
         ok=False,
         error="it failed",
     ).model_dump(mode="json")
-    assert "tools failed: decompile_function (static)" in _block([row])
+    assert f"{FAILED_CALLS}: decompile_function [ev_0002] (static)" in _block([row])
 
 
 def test_a_declared_lookup_whose_counts_are_not_read_is_stated_by_platform_facts() -> None:

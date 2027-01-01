@@ -26,6 +26,7 @@ from malspark.agents.evidence_recorder import (
 from malspark.agents.judge_agent import question_evidence
 from malspark.llm import context_window as cw
 from malspark.pipeline.nodes import evidence_summary
+from malspark.pipeline.run_state import FAILED_CALLS
 from malspark.pipeline.run_state import _lines as run_state_lines
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.models import (
@@ -208,7 +209,7 @@ class TestItIsNoToolResult:
 
         lines = run_state_lines(state, None, None)
 
-        assert not any(line.startswith("tools failed") for line in lines)
+        assert not any(line.startswith(FAILED_CALLS) for line in lines)
 
 
 class TestTheReportSaysWhatTheGuardAnswered:

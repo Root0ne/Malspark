@@ -25,6 +25,9 @@ from malspark.pipeline.triage_pack import (
 )
 from malspark.schemas.evidence import build_entry, format_entry_id
 
+# What a count of functions is said to be: the matcher's own, before anything was decoded.
+BEFORE = "it found before the analysis"
+
 _FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ledger"
 
 
@@ -130,9 +133,11 @@ class TestTheLines:
             assert f"{key} {value}" in line
         assert "…" not in line
 
-    def test_no_signature_is_said_as_none(self) -> None:
+    def test_no_signature_is_said_of_the_file(self) -> None:
         payload = {"format": "pe", "authenticode": {"present": False}}
-        assert render_pack([_entry("signing_info", payload)], 0) == "[ev_0001] signature: none"
+        assert render_pack([_entry("signing_info", payload)], 0) == (
+            "[ev_0001] signature: none in the file"
+        )
 
     def test_a_format_with_no_signing_scheme_is_not_said_as_unsigned(self) -> None:
         """ "None" reads as "this one is not signed", which is a different fact."""
@@ -197,9 +202,18 @@ class TestTheLines:
     @pytest.mark.parametrize(
         ("starts", "library", "said"),
         [
-            (["0x1000"], [], " over 1 function"),
-            (["0x1000", "0x2000", "0x3000"], "no: not looked for", " over 3 functions"),
-            (["0x1000", "0x2000"], [{"address": "0x2000", "name": "f"}], " over 1 function"),
+            (["0x1000"], [], f" over the 1 function {BEFORE} (0x1000)"),
+            (
+                ["0x1000", "0x2000", "0x3000"],
+                "no: not looked for",
+                f" over the 3 functions {BEFORE} (0x1000, 0x2000, 0x3000)",
+            ),
+            (
+                ["0x1000", "0x2000"],
+                [{"address": "0x2000", "name": "f"}],
+                f" over the 1 function {BEFORE} (0x1000)",
+            ),
+            (["0x1000", "0x2000", "0x3000", "0x4000"], [], f" over the 4 functions {BEFORE}"),
             ([], [], ""),
         ],
     )
@@ -208,7 +222,7 @@ class TestTheLines:
     ) -> None:
         payload = {"capabilities": [], "function_starts": starts, "library_functions": library}
         assert render_pack([_entry("capa", payload)], 0) == (
-            f"[ev_0001] capa: 0 rules matched{said}"
+            f"[ev_0001] capa: no rule matched{said}"
         )
 
     def test_yara_names_its_hits(self) -> None:

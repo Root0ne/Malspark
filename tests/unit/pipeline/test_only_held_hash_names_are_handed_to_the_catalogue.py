@@ -31,7 +31,7 @@ from malspark.pipeline.triage_pack import (
     run_pack,
 )
 from malspark.reporting.code_constants import CHANCE_BOUND, answer_standing
-from malspark.reporting.detection_signatures import STORED_HASHES_NOT_HELD
+from malspark.reporting.detection_signatures import AS_MANY_BY_CHANCE
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.tools import api_hashes, knowledge
 
@@ -58,9 +58,12 @@ NARROW = 1_303
 NAMES = 11_629
 ALGORITHMS = 8
 OPENING = "values the file holds name Windows functions or modules"
-REASON = STORED_HASHES_NOT_HELD.format(
-    n=3, what="name hashes", bound=f"{CHANCE_BOUND:g}", its="their"
-)
+BY_CHANCE = AS_MANY_BY_CHANCE.format(bound=f"{CHANCE_BOUND:g}")
+
+
+def not_looked_up(n: int, why: str = BY_CHANCE) -> str:
+    these = "this name" if n == 1 else f"these {n} names"
+    return f"the platform does not look {these} up in the API catalogue: {why}"
 
 
 def _hit(value: str, name: str, algorithm: str, n: int) -> dict[str, Any]:
@@ -168,10 +171,10 @@ class TestTheResolverLine:
 
         assert OPENING not in line
         assert (
-            "] resolved hashes: 3 values the file holds equal hashes of Windows function or "
-            "module names under schemeA (257,331 candidate values scanned, 8 algorithms over "
-            "11,629 function names of 21 DLLs and 90 module names): "
-            f"{REASON}, so their names are not handed to the API catalogue; each as value"
+            "] resolved hashes: the scan matched 3 values of the file with hashes of Windows "
+            "function or module names under schemeA (257,331 candidate values scanned, 8 "
+            "algorithms over 11,629 function names of 21 DLLs and 90 module names); "
+            f"{not_looked_up(3)}; each as value"
         ) in line
         assert "all 3 shown" in line
 
@@ -182,9 +185,8 @@ class TestTheResolverLine:
 
         assert f"] resolved hashes: 6 {OPENING} (257,331 candidate values scanned" in line
         assert (
-            "module names); 3 values the file holds equal hashes of Windows function or module "
-            f"names under schemeA: {REASON}, so their names are not handed to the API catalogue; "
-            "each as value" in line
+            "module names); the scan matched 3 values of the file with hashes of Windows function "
+            f"or module names under schemeA; {not_looked_up(3)}; each as value" in line
         )
 
     def test_a_line_of_held_values_is_as_it_was(
@@ -195,7 +197,7 @@ class TestTheResolverLine:
         assert (
             f"] resolved hashes: 3 {OPENING} (1,303 candidate values scanned, 8 algorithms" in line
         )
-        assert "not handed" not in line and "equal hashes" not in line
+        assert "does not look" not in line and "the scan matched" not in line
 
     def test_the_line_fit_to_a_smaller_room_says_it_too(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -213,7 +215,7 @@ class TestTheResolverLine:
         assert shorter is not None
         assert triage_pack.LONE_HITS_ROOM_SENTENCE in shorter
         assert OPENING not in shorter
-        assert f"{REASON}, so their names are not handed to the API catalogue" in shorter
+        assert not_looked_up(3) in shorter
 
 
 class TestEachAlgorithmKeepsItsNames:
@@ -250,17 +252,14 @@ class TestTheLineInATightRoom:
     def test_a_line_with_values_not_held_sheds_its_values_before_itself(self) -> None:
         answer = _answer(WIDE, held=True)
         room, said = _smallest(answer)
-        subject = "3 values the file holds equal hashes of Windows function or module names"
+        subject = "the scan matched 3 values of the file with hashes of Windows function or"
 
-        assert said == (
-            f"6 {OPENING}; {subject} under schemeA: {REASON}, so their names are not handed to "
-            "the API catalogue"
-        )
+        assert said == (f"6 {OPENING}; {subject} module names under schemeA; {not_looked_up(3)}")
         assert room == len(said)
         # Every fitted form carries the reason, and the values go first.
         for tried in range(room, len(_rendered(answer)) + 1, 7):
             fitted = _rendered(answer, tried)
-            assert f"{REASON}, so their names are not handed to the API catalogue" in fitted
+            assert not_looked_up(3) in fitted
         assert "0 of 9 shown" in _rendered(answer, room + 140)
         assert "each as value" not in _rendered(answer, room + 140)
 
@@ -280,8 +279,8 @@ class TestAValueThatIsNoNumber:
 
         assert f"3 {OPENING} (1,303 candidate values scanned" in said
         assert (
-            "; 1 value the file holds equal hashes of Windows function or module names under "
-            "schemeA: 1 stated as no 32-bit value, so its name is not handed to the API catalogue"
+            "; the scan matched 1 value of the file with hashes of Windows function or module "
+            f"names under schemeA; {not_looked_up(1, 'no 32-bit value is stated')}"
         ) in said
         assert "names nothing else" not in said
 
@@ -292,8 +291,7 @@ class TestAValueThatIsNoNumber:
         answer["total"] = 4
 
         assert (
-            "under schemeZ: 1 under an algorithm that names nothing else in the file, so its "
-            "name is not handed to the API catalogue"
+            "under schemeZ; " + not_looked_up(1, "the algorithm names nothing else in the file")
         ) in _rendered(answer)
 
 

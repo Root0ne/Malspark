@@ -169,10 +169,11 @@ NO_STORED_GROUP_FEW_HASHES = "a decoder seed counts only beside two name hashes"
 # reason says what was computed: its answer's figures and the bound, the chance
 # being the Poisson tail times the algorithms tried (``chance_of_matches``).
 STORED_SEEDS_NOT_HELD = "{n} read as a seed by fewer than {least} results of {its} answer"
-STORED_HASHES_NOT_HELD = (
-    "{n} read as {what} under an algorithm whose count of matched values {its} answer's own "
-    "figures do not put under a chance of {bound} (the Poisson tail times the algorithms tried)"
+AS_MANY_BY_CHANCE = (
+    "chance alone may give as many matches under that algorithm (by the scan's own figures not "
+    "under {bound})"
 )
+STORED_HASHES_NOT_HELD = "{n} matched as {what}, and " + AS_MANY_BY_CHANCE
 STORED_HASHES_READ_BACK = (
     "{n} read as {what} and read back from a stored report, which does not keep {its} "
     "answer's figures"
@@ -1376,10 +1377,8 @@ def stored_selection(report: MalwareReport) -> StoredSelection:
     stored = sum(1 for item, _raw in hashes if read_back(item))
     if len(held_hashes) + stored < len(hashes):
         n = len(hashes) - len(held_hashes) - stored
-        what, its = ("a name hash", "its") if n == 1 else ("name hashes", "their")
-        why.append(
-            STORED_HASHES_NOT_HELD.format(n=n, what=what, bound=f"{CHANCE_BOUND:g}", its=its)
-        )
+        what = "a name hash" if n == 1 else "name hashes"
+        why.append(STORED_HASHES_NOT_HELD.format(n=n, what=what, bound=f"{CHANCE_BOUND:g}"))
     if stored:
         what, its = ("a name hash", "its") if stored == 1 else ("name hashes", "their")
         why.append(STORED_HASHES_READ_BACK.format(n=stored, what=what, its=its))

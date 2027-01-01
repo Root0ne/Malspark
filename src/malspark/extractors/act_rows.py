@@ -611,7 +611,7 @@ _LABEL_FIELDS = frozenset(
     | {"author", "date", "id", "time", "times", "timestamp", "first_seen", "last_seen"}
     | {"task", "tasks", "type", "kind", "source", "alert", "count", "markcount", "offset"}
     | {"left_out", "total", "matched", "section", "namespace", "rule_id"}
-    | {"sample_process_tree", "platform_lineage", "marked", "not_listed"}
+    | {"sample_process_tree", "platform_lineage", "acted_by", "marked", "not_listed"}
     | {"indicators_stated", "indicators_read", "indicators_left_out"}
 )
 # The fields that name the process an act was done to, under ``target``.

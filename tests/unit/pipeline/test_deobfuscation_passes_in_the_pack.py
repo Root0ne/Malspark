@@ -138,7 +138,7 @@ class TestTheConstantLine:
     def test_a_table_found_is_named_where_it_stands(self, tmp_path: Path) -> None:
         line = _line(_pack(_sample(tmp_path)), "find_crypto_constants")
         assert "crypto constants: 1 of " in line
-        assert "AES forward substitution box [table] @ 0x3100" in line
+        assert "AES forward substitution box [table] @ .data 0x3100" in line
 
     def test_none_found_is_one_short_no_line(self, tmp_path: Path) -> None:
         line = _line(_pack(_sample(tmp_path, table=False)), "find_crypto_constants")

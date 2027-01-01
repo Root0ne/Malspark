@@ -209,7 +209,7 @@ def test_a_url_s_longer_reading_is_said_to_be_one() -> None:
     line = _line("iocs_from_file", iocs_from_text("http://c2.example/a,/tmp/x"))
     short, longer = "http://c2.example/a, ", "http://c2.example/a,/tmp/x ["
     assert short in line and f"{longer}{URL_MAY_END_EARLIER}]" in line
-    assert "1 url" in line and "2 url" not in line
+    assert "url 1 (" in line
 
 
 def test_an_interpreter_that_was_cut_says_so() -> None:

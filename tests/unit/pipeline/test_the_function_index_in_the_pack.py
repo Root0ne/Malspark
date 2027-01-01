@@ -99,7 +99,7 @@ def _index(seq: int = 6, rows: int = 5) -> Any:
 
 
 class TestTheRestOfThePackIsUnchanged:
-    @pytest.mark.parametrize("room", [0, 200, 400, 800, 1200, 1600, 2400, 3200, 6400, 100_000])
+    @pytest.mark.parametrize("room", [0, 200, 400, 800, 1300, 1600, 2400, 3200, 6400, 100_000])
     def test_every_earlier_line_reads_as_it_did_at_every_room(self, room: int) -> None:
         earlier = _earlier()
         before = render_pack(earlier, room).split("\n")

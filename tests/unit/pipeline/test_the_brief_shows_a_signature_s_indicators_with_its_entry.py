@@ -29,6 +29,7 @@ from malspark.pipeline.triage_pack import (
     _DETAIL,
     LAUNCHER_S_SIGNATURE,
     PIPELINE,
+    SERVICE_S_NAMES,
     _signature_indicators,
     pack_block,
     pack_entries,
@@ -89,7 +90,7 @@ def _signatures_line(block: str) -> str:
 class TestThePackLine:
     def test_the_line_of_the_entry_lists_its_indicators(self) -> None:
         line = _signatures_line(pack_block(pack_entries(_rows(_document())), 0))
-        assert line.startswith("[ev_0002] sandbox signatures: 5 signatures (")
+        assert line.startswith(f"[ev_0002] sandbox signatures: 5 signatures{SERVICE_S_NAMES} (")
         assert (
             f"{WPM} (1 of 1 listed): "
             "powershell.exe (process 71, pid 5104, in the sample's process tree) "
@@ -133,8 +134,8 @@ class TestThePackLine:
         line = _signatures_line(pack_block(pack_entries(rows), 0))
         listed = 300 - rest["left_out"]
         assert 0 < listed < 300
-        assert f"{WPM} ({listed} of 300 listed): " in line
-        assert " more" not in line
+        assert f"{WPM}, 300 rows: " in line
+        assert f"; {listed} in this entry; the first: " in line
 
     def test_a_signature_all_of_whose_indicators_are_listed_says_so_with_its_repeats(self) -> None:
         rows = _rows(_document())
@@ -220,6 +221,14 @@ class TestTheItemReader:
             "signature": WPM,
             "left_out": 60 - SIGNATURE_INDICATORS_SHOWN,
             "offset": SIGNATURE_INDICATORS_SHOWN,
+            # What all sixty are, whoever reads no more of them.
+            "kinds": [
+                "powershell.exe (in the sample's process tree) ×59: no act stated, 59 different "
+                "values, the first dst=10.0.0.0",
+                "powershell.exe -> cmd.exe (both in the sample's process tree) ×1: … wrote to the "
+                "memory of … (in each row the process acted on is a child the acting one had "
+                "started)",
+            ],
             # Every one past those names the processes that are listed.
             "processes": [],
         }

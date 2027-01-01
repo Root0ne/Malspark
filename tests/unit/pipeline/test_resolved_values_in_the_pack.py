@@ -179,7 +179,7 @@ class TestTheLines:
         hashes, _ = _lines(tmp_path)
         value = f"{zlib.crc32(b'VirtualAlloc'):#010x}"
         assert f"{value} = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii]" in hashes
-        assert f"@ {hex(TEXT_RVA + 0x41)} (in {hex(TEXT_RVA)})" in hashes
+        assert f"@ .text {hex(TEXT_RVA + 0x41)} (in {hex(TEXT_RVA)})" in hashes
         assert "all 2 shown" in hashes
 
     def test_each_decoded_text_names_its_scheme_and_who_refers_to_it(self, tmp_path: Path) -> None:
