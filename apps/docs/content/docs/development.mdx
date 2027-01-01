@@ -409,7 +409,9 @@ required check. Dependabot opens
 weekly update pull requests against `dev` for the uv workspace, the web
 console, the pinned GitHub Actions and the base images of the stack, the
 sidecars and the fuzz build; security
-updates arrive as soon as an advisory matches. Every action in a workflow is
+updates arrive as soon as an advisory matches. At most three of its weekly pull
+requests are open for one ecosystem, and a package several sidecars pin moves in
+all of them at once. Every action in a workflow is
 pinned to a commit with its version in a comment, which Dependabot keeps
 current. A **dependency submission** workflow posts the packages resolved in
 `uv.lock`, those of every extra included, to the dependency graph on every push to `main`, so Dependabot's

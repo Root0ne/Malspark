@@ -3,6 +3,10 @@
 # the workflows run, the base images the compose stack, its sidecars and the
 # fuzz build are built from and the images compose pulls. Security updates are enabled in the repository settings and
 # do not depend on this schedule.
+# Each pull request starts every check, and they all come on one morning: at
+# most three are open for one ecosystem. The limit is an entry's own, so the
+# three npm entries have one each. The next update is offered once one is
+# merged or closed. Dependabot reads this file on the default branch only.
 version: 2
 updates:
   - package-ecosystem: "uv"
@@ -24,7 +28,7 @@ updates:
       # (oasis-open/cti-stix-validator#248); a later release is still offered.
       - dependency-name: "stix2-validator"
         versions: [">= 3.3.1, < 3.3.2"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
 
   - package-ecosystem: "npm"
     directory: "/apps/web"
@@ -45,7 +49,7 @@ updates:
       # TypeScript 7; the ESLint step fails until it does.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
 
   # The docs content check (MDX compiler and its plugins).
   - package-ecosystem: "npm"
@@ -58,14 +62,15 @@ updates:
     groups:
       docs-minor-and-patch:
         update-types: ["minor", "patch"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
 
   # The sidecars of one analysis program each pin their own packages by hash:
   # the shared plumbing's (every such image installs it), oletools' and
   # unblob's. The program images hold the plumbing to the versions
   # services/cli-sidecar pins, so one entry reads every directory and its group
   # moves a package in all of them in one pull request; an entry per directory
-  # would bump a shared package in one image only. The MCP SDK major is held as
+  # would bump a shared package in one image only, and so would a major left
+  # outside a group. The MCP SDK major is held as
   # in the workspace above.
   - package-ecosystem: "pip"
     directories:
@@ -80,6 +85,8 @@ updates:
     groups:
       sidecars-minor-and-patch:
         update-types: ["minor", "patch"]
+      sidecars-major:
+        update-types: ["major"]
     # A hashed file is bumped entry by entry, without the bounds the packages
     # that need an entry put on it: jefferson and ubi-reader take lzallright
     # below 0.3.0, unblob takes plotext below 6.0. A bump past either leaves
@@ -91,7 +98,7 @@ updates:
         versions: [">=0.3.0"]
       - dependency-name: "plotext"
         versions: [">=6.0"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
 
   # scripts/floss/requirements.txt, the backend image's FLOSS environment on
   # arm64, has no entry: it is moved by hand, with the re-pin recipe that file
@@ -107,7 +114,7 @@ updates:
     groups:
       webcrack-minor-and-patch:
         update-types: ["minor", "patch"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -115,6 +122,7 @@ updates:
       interval: "weekly"
       day: "monday"
     target-branch: "dev"
+    open-pull-requests-limit: 3
     labels: ["dependencies", "ci"]
     groups:
       # init, analyze and upload-sarif are three steps of one release. A job
@@ -152,7 +160,7 @@ updates:
         patterns: ["python"]
       uv-binary:
         patterns: ["astral-sh/uv"]
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 3
     ignore:
       # A runtime major is a deliberate migration with its own testing, not a
       # weekly bump: the interpreter, the Node line and .NET move by hand.
@@ -178,6 +186,7 @@ updates:
       interval: "weekly"
       day: "monday"
     target-branch: "dev"
+    open-pull-requests-limit: 3
     labels: ["dependencies", "docker"]
     ignore:
       - dependency-name: "malspark-*"
