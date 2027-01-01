@@ -1,15 +1,11 @@
 """A name the agreement round does not hold decides no closing sentence's end.
 
-A sentence of the conclusion or the limitations whose rewrite still fails after the retry is
-left out where every name its row gives is a source the round holds (a fact, a section 5
-passage, a debate round or a passage shown as a source only). Where the row also gave a name
-the round holds no source for, the same refused rewrite was not applied and the sentence
-printed as written, unmarked: a name that is no source decided the end. Now, after the last
-turn, such a sentence is left out and recorded where a refusal other than the unknown name
-stands and the row names a source the round holds, whatever else it names. The record names
-only the sources the round holds. A row that names none of them, a row refused only for an
-unknown name, a body sentence, and a sentence the platform qualifies with the ledger's listing
-fact print as written (T-895). Every sentence, name and id here is made up."""
+A sentence of the conclusion or the limitations whose rewrite still fails after the retry went
+out where every name its row gave was a source the round holds, and printed as written, unmarked,
+where the row also gave a name the round holds no source for: a name that is no source decided the
+end. Now each stands, whatever the row names, and is recorded with its passage, so the section
+that prints it says so; one the platform qualifies with the ledger's listing fact stands with that
+(T-895). Every sentence, name and id here is made up."""
 
 from __future__ import annotations
 
@@ -32,6 +28,7 @@ from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import (
     AGREEMENT_PRODUCER,
     DROPPED_CODE,
+    HELD_KEPT_CODE,
     KEEP_UNQUOTED_CODE,
     QUALIFIED_CODE,
     UNKNOWN_SOURCE_CODE,
@@ -129,17 +126,19 @@ def _conclusion(report: MalwareReport) -> str:
     return ta.analyst_conclusion.body
 
 
-# The record of the sentence left out, naming the source the round holds.
-LEFT_OUT = (
-    "The agreement question lists a sentence of 7. Conclusion as saying otherwise than "
-    f"command_and_control, and no rewrite of it passed the checks: it is left out of the "
-    f"section: {SAID!r}."
-)
+def _recorded(records: list[Any], pid: str = "conclusion") -> bool:
+    """Whether the one record says that the sentence stands though its rewrite was refused."""
+    (record,) = records
+    return (record.code, record.subject, record.stood) == (HELD_KEPT_CODE, pid, SAID) and (
+        "a rewrite, was refused by the checks" in record.message
+    )
+
+
 # The source without the sentence a keep could stand on: a keep of the closing sentence fails.
 BARE = DOCKS.split(" The parcel")[0]
 
 
-def test_a_rewrite_read_as_keeping_the_sentence_is_left_out_whatever_the_row_names() -> None:
+def test_a_rewrite_read_as_keeping_the_sentence_stands_recorded_whatever_the_row_names() -> None:
     for sources in (
         ["command_and_control"],
         ["command_and_control", NOWHERE],
@@ -149,14 +148,9 @@ def test_a_rewrite_read_as_keeping_the_sentence_is_left_out_whatever_the_row_nam
         assert KEEP_UNQUOTED_CODE in codes
         assert (UNKNOWN_SOURCE_CODE in codes) == (NOWHERE in sources)
         report, counts, records = _applied(_rewrite(RECOUNTED, sources), docks=BARE)
-        # Left out, as the same row without the unknown name is: one record, naming only the
-        # source the round holds.
-        assert _conclusion(report) == STAYS
-        assert counts["dropped"] == 1 and counts["not_applied"] == 0
-        assert [(r.code, r.message, r.subject) for r in records] == [
-            (DROPPED_CODE, LEFT_OUT, "conclusion")
-        ]
-        assert records[0].stood == SAID
+        assert _conclusion(report) == f"{STAYS} {SAID}"
+        assert counts["dropped"] == 0 and counts["not_applied"] == 1
+        assert _recorded(records)
 
 
 def test_a_row_naming_only_names_the_round_does_not_hold_leaves_the_sentence_standing() -> None:
@@ -167,19 +161,17 @@ def test_a_row_naming_only_names_the_round_does_not_hold_leaves_the_sentence_sta
         assert DROPPED_CODE not in [r.code for r in records]
 
 
-def test_the_fact_itself_beside_an_unknown_name_is_left_out_on_another_refusal() -> None:
+def test_the_fact_itself_beside_an_unknown_name_ends_as_without_it() -> None:
     # The keep passes on the source's own sentence; the rewrite cites what no source cites.
     codes = _codes(_report(SAID), _rewrite(ELSEWHERE, ["command_and_control", NOWHERE]))
     assert UNKNOWN_SOURCE_CODE in codes and KEEP_UNQUOTED_CODE not in codes
     assert codes - {UNKNOWN_SOURCE_CODE}
     report, counts, records = _applied(_rewrite(ELSEWHERE, ["command_and_control", NOWHERE]))
-    assert _conclusion(report) == STAYS
-    assert counts["dropped"] == 1 and counts["not_applied"] == 0
-    assert [r.message for r in records] == [LEFT_OUT]
+    assert _conclusion(report) == f"{STAYS} {SAID}"
+    assert counts["dropped"] == 0 and _recorded(records)
     # The same end the row gets without the unknown name.
     without = _applied(_rewrite(ELSEWHERE, ["command_and_control"]))
-    assert _conclusion(without[0]) == STAYS
-    assert [r.message for r in without[2]] == [r.message for r in records]
+    assert _conclusion(without[0]) == f"{STAYS} {SAID}" and _recorded(without[2])
 
 
 def test_a_row_refused_only_for_an_unknown_name_prints_as_written() -> None:
@@ -189,12 +181,10 @@ def test_a_row_refused_only_for_an_unknown_name_prints_as_written() -> None:
         report, counts, records = _applied(row)
         assert _conclusion(report) == f"{STAYS} {SAID}"
         assert counts["not_applied"] == 1 and counts["dropped"] == 0
-        assert records == []
+        assert _recorded(records)
 
 
-def test_a_value_cell_and_a_capability_bullet_are_left_out_whatever_the_row_names() -> None:
-    # Answered whole, a cell or a bullet whose rewrite is still refused is left out whatever
-    # its row names beside a source the round holds.
+def test_a_value_cell_and_a_capability_bullet_stand_whatever_the_row_names() -> None:
     for sources in (["command_and_control"], ["command_and_control", NOWHERE]):
         for field in ("cell", "bullet"):
             report = _report(STAYS, docks=BARE)
@@ -209,14 +199,12 @@ def test_a_value_cell_and_a_capability_bullet_are_left_out_whatever_the_row_name
             row = {**_rewrite(RECOUNTED, sources), "passage": pid}
             assert KEEP_UNQUOTED_CODE in _codes(report, row)
             counts, records = apply_rows({"sentences": [row]}, passages_of(report), citable=CITABLE)
-            # A cell left with no sentence prints "-"; a bullet left with none is not printed.
-            assert (
-                report.c2_channels[0].encryption == ""
+            assert SAID == (
+                report.c2_channels[0].encryption
                 if field == "cell"
-                else [b.text for b in ta.capability_summary if b.text] == []
+                else ta.capability_summary[0].text
             )
-            assert counts["dropped"] == 1 and counts["not_applied"] == 0
-            assert [(r.code, r.subject, r.stood) for r in records] == [(DROPPED_CODE, pid, SAID)]
+            assert counts["dropped"] == 0 and _recorded(records, pid)
 
 
 def test_a_body_sentence_s_refused_rewrite_ends_as_before() -> None:
@@ -277,7 +265,7 @@ def _stored(report: MalwareReport, records: list[Any]) -> list[dict[str, Any]]:
     return tally.unresolved
 
 
-def test_a_section_left_empty_says_so_on_every_surface_as_the_held_row_does() -> None:
+def test_a_section_says_so_on_every_surface_whatever_the_row_names() -> None:
     shown: dict[str, dict[str, str]] = {}
     for name, sources in (
         ("held", ["command_and_control"]),
@@ -286,23 +274,17 @@ def test_a_section_left_empty_says_so_on_every_surface_as_the_held_row_does() ->
         report, counts, records = _applied(
             _rewrite(RECOUNTED, sources), conclusion=SAID, docks=BARE
         )
-        assert _conclusion(report) == "" and counts["dropped"] == 1
-        # The run summary holds one left-out record of the conclusion, its sentence whole.
-        (row,) = [r for r in _stored(report, records) if r["code"] == DROPPED_CODE]
+        assert _conclusion(report) == SAID and counts["dropped"] == 0
+        # The run summary holds one record of the conclusion, its sentence whole.
+        (row,) = _stored(report, records)
         assert row["subject"] == "conclusion" and row["stood"] == SAID
-        assert row["message"] == LEFT_OUT
         shown[name] = _surfaces(report)
-    # Every surface prints the row naming an unknown name beside the source as it prints the
-    # row naming the source alone.
-    assert shown["beside"] == shown["held"]
+    # The analyst report prints the row naming an unknown name beside the source as it prints the
+    # row naming the source alone; the bundle adds the check that name failed.
+    assert all(shown["beside"][k] == shown["held"][k] for k in ("analyst", "analyst.html"))
     analyst, html, bundle = (shown["held"][k] for k in ("analyst", "analyst.html", "bundle"))
     for text in (analyst, html):
-        assert "The courier opens two pipes" not in text
-        assert (
-            "The conclusion the report model wrote was left out; the bundle prints each of its "
-            "sentences with the reason." in text
-        )
-        left = "1 sentence of this section was left out; the bundle prints each with the reason."
-        assert left in text
+        assert "The courier opens two pipes" in text
+        assert text.count("1 sentence of this section stands as it was written") == 1
     # The bundle lists the record, in its own words.
-    assert f"`agreement.dropped` (agreement): {LEFT_OUT[:120]}" in bundle
+    assert "`agreement.held_kept` (agreement) (answered): The agreement question's answer" in bundle

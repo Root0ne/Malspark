@@ -709,9 +709,11 @@ def test_haiku12_s_true_limitation_kept_on_the_named_source_stands() -> None:
     counts, records = apply_rows({"sentences": [row]}, passages)
     assert said["TASK"] in _limitations(report)
     assert counts["held_kept"] == 1
-    # Of the sentences no row answers only the one a later call redid is left out.
-    (dropped,) = [v for v in records if v.code == DROPPED_CODE]
-    assert counts["dropped"] == 1 and "no answer was given for it" in dropped.message
+    # Of the sentences no row answers, those the ledger says otherwise of are left out: one says
+    # calls failed that were redone, one that code was read only in part whose listing stands.
+    dropped = [v.message for v in records if v.code == DROPPED_CODE]
+    assert counts["dropped"] == len(dropped) == 2
+    assert all("no answer was given for it" in message for message in dropped)
     # Tied by its address alone (review r4): recorded, as no subject word backs it.
     (held,) = [v for v in records if v.code == HELD_KEPT_CODE]
     assert "resting on fewer than two" in held.message

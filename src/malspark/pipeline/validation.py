@@ -12907,8 +12907,14 @@ def wrong_entry_citations(
                     for stated in places.values()
                 ),
                 values=tuple(values),
+                # A common word or a small number stands in some one entry by chance: only a
+                # value of some length, or with a shape of its own, names where it came from.
                 right_entry=holders[0]
-                if len(holders) == 1 and all(found[(holders[0], v)].whole for v in values)
+                if len(holders) == 1
+                and all(
+                    found[(holders[0], v)].whole and (len(v) >= QUOTE_FLOOR or literal_values(v))
+                    for v in values
+                )
                 else "",
                 about=_distinct_spans(spans.get(group, [])),
                 instructs=True,

@@ -1360,7 +1360,7 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
     monkeypatch.setattr(section_agreement, "_NOT_LISTED", unlisted)
     # They were told, too, that a sentence no answer of which passes is left out, whatever it
     # was asked about for.
-    monkeypatch.setattr(section_agreement, "_REFUSED_TWICE_END", section_agreement._LEFT_OUT_END)
+    monkeypatch.setattr(section_agreement, "_ONLY_A_DROP_END", section_agreement._LEFT_OUT_END)
     verbatim = (
         "a keep no check passes, or a refused drop naming such a source, leaves it out of the "
         "analyst report, which the bundle prints whole; a drop naming no such source is recorded "

@@ -8,8 +8,9 @@ platform's own facts state each one. Neither section was shown to the
 agreement round: the conclusion never, the limitations only where a sentence
 said a call failed. Both are now passages written without the code like every
 other; a sentence of either listed against a source is rewritten, and one
-whose rewrite passes no check is left out, never kept, with what stood
-recorded. Every address and value in the synthetic tests is a neutral one.
+whose rewrite passes no check stands, recorded, and its section says so; a
+dropped one is left out with what stood recorded. Every address and value in
+the synthetic tests is a neutral one.
 """
 
 from __future__ import annotations
@@ -205,7 +206,7 @@ def test_a_closing_sentence_a_source_contradicts_is_rewritten() -> None:
     assert done.summary["held_kept"] == len(rows) - 2
 
 
-def test_a_closing_sentence_whose_rewrite_fails_is_left_out_and_recorded() -> None:
+def test_a_closing_sentence_whose_rewrite_fails_stands_and_is_recorded() -> None:
     report = _report()
     # Cites an entry neither the source nor the passage cites, twice.
     wrong = "The environment read returns -1 and stops the start-up [ev_0009]."
@@ -213,12 +214,12 @@ def test_a_closing_sentence_whose_rewrite_fails_is_left_out_and_recorded() -> No
     done, reporter = _ask(report, {"sentences": [row]}, {"sentences": [row]})
     assert len(reporter.asked) == 2
     body = report.technical_analysis.analyst_limitations.body  # type: ignore[union-attr]
-    assert body == f"{OPEN_MUTEX} {KEPT}"
-    assert done.summary["dropped"] == 1 and done.summary["not_applied"] == 0
+    assert OPEN_GATE in body and wrong not in body
+    assert done.summary["dropped"] == 0 and done.summary["not_applied"] == 1
     codes = [r["code"] for r in done.tally.unresolved]
-    assert REWRITE_CITES_ELSEWHERE_CODE in codes and DROPPED_CODE in codes
-    (dropped,) = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert OPEN_GATE in dropped["message"] and "evasion_antiforensics" in dropped["message"]
+    assert REWRITE_CITES_ELSEWHERE_CODE in codes and DROPPED_CODE not in codes
+    (stands,) = [r for r in done.tally.unresolved if r["code"] == HELD_KEPT_CODE]
+    assert stands["subject"] == "limitations" and stands["stood"] == OPEN_GATE
 
 
 def test_the_last_sentence_of_a_paragraph_is_left_out_with_the_space_before_it() -> None:
@@ -226,7 +227,13 @@ def test_the_last_sentence_of_a_paragraph_is_left_out_with_the_space_before_it()
     report.technical_analysis.analyst_conclusion.body = (  # type: ignore[union-attr]
         f"The file is a loader [ev_0001]. {CONCLUDED}\n\nIt beacons [ev_0001]."
     )
-    row = _row("conclusion", CONCLUDED, ["bound.1"], "It is 'alphaname' [ev_0009].")
+    row = {
+        "passage": "conclusion",
+        "sentence": CONCLUDED,
+        "sources": ["bound.1"],
+        "decision": "drop",
+        "reason": "The fact decodes it.",
+    }
     done, _ = _ask(report, {"sentences": [row]}, {"sentences": [row]})
     body = report.technical_analysis.analyst_conclusion.body  # type: ignore[union-attr]
     assert body == "The file is a loader [ev_0001].\n\nIt beacons [ev_0001]."
@@ -410,22 +417,22 @@ def test_a_held_sentence_never_listed_stays_and_the_finding_is_recorded() -> Non
     assert done.summary["dropped"] == 0
 
 
-def test_mixed_valid_and_unknown_sources_on_a_failing_rewrite_leave_the_sentence_out() -> None:
+def test_mixed_valid_and_unknown_sources_on_a_failing_rewrite_leave_the_sentence() -> None:
     report = _held_report()
     row = _row("limitations", HELD, ["bound.1", "conclusion"], "It is 'alphaname' [ev_0002].")
     done, _ = _ask(report, {"sentences": [row]}, {"sentences": [row]})
-    # A name that is no source decides no end: refused for more than that name, the row ends
-    # as the row naming the fact alone, its record naming only the fact (T-895).
-    assert _limitations(report) == KEPT
-    assert done.summary["dropped"] == 1 and done.summary["not_applied"] == 0
+    # A name that is no source decides no end: the row ends as the row naming the fact alone
+    # (T-895).
+    assert HELD in _limitations(report)
+    assert done.summary["dropped"] == 0 and done.summary["not_applied"] == 1
     assert UNKNOWN_SOURCE_CODE in [r["code"] for r in done.tally.unresolved]
-    (dropped,) = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert "as saying otherwise than bound.1, and no rewrite" in dropped["message"]
+    (stands,) = [r for r in done.tally.unresolved if r["code"] == HELD_KEPT_CODE]
+    assert stands["stood"] == HELD
 
 
 def test_a_closing_section_whose_every_sentence_is_left_out_is_empty() -> None:
     report = _held_report(HELD)
-    row = _row("limitations", HELD, ["bound.1"], "It is 'alphaname' [ev_0009].")
+    row = {**_keep(HELD, ["bound.1"]), "decision": "drop", "reason": "The fact names it."}
     done, _ = _ask(report, {"sentences": [row]}, {"sentences": [row]})
     assert _limitations(report) == ""
     (dropped,) = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]

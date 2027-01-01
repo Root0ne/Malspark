@@ -35,6 +35,7 @@ from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import (
     DROPPED_CODE,
+    HELD_KEPT_CODE,
     HELD_UNLISTED_CODE,
     REWRITTEN_CODE,
     agreement_violations,
@@ -140,8 +141,8 @@ def test_each_cell_and_bullet_is_a_passage_answered_whole_and_told_its_ends() ->
         'speaks of it, keep it with "sources": [] and "reason". Where it cannot be stated '
         'truly, answer "decision": "drop" with "reason".',
         "Of these, [capability_summary.1], [communications.1.encryption] are value cells and "
-        "capability bullets: for each sentence of them, a drop, or a rewrite on a source that the "
-        "checks refuse a second time, leaves it out of the report; a bullet left with no "
+        "capability bullets: for each sentence of them, a drop leaves "
+        "it out of the report; a bullet left with no "
         "sentence is not printed; a cell "
         'left with no sentence prints "-".',
     ]
@@ -243,8 +244,8 @@ _WHOLE_ENDS = (
     "List it: rewrite it on the source that states otherwise, citing an entry that source "
     'cites; keep it naming the source you read and found agreeing, with "quote": its words '
     'that state the same thing, copied exactly, or with "sources": [] and "reason" where no '
-    'source speaks of it; or drop it with "reason". A drop, or a rewrite on a source that the '
-    "checks refuse a second time, leaves it out of the report, and "
+    'source speaks of it; or drop it with "reason". Only a drop leaves '
+    "it out of the report, and "
 )
 
 
@@ -516,7 +517,7 @@ def test_a_quote_shorter_than_the_floor_is_refused_for_that_and_told_the_end() -
     ]
 
 
-def test_a_rewrite_of_a_cell_on_a_source_refused_again_leaves_it_out() -> None:
+def test_a_refused_rewrite_of_a_cell_leaves_it_standing_and_recorded() -> None:
     report = _with_section_5()
     rewrite = _at(
         "communications.1.encryption",
@@ -524,9 +525,10 @@ def test_a_rewrite_of_a_cell_on_a_source_refused_again_leaves_it_out() -> None:
     )
     bullet = _at("capability_summary.1", _row(BULLET, "keep", [], reason="no source speaks of it"))
     _counts, records = _applied(report, [rewrite, _at("limitations", _beside()), bullet])
-    assert report.c2_channels[0].encryption == ""
-    assert [subject for code, subject, _message in records if code == DROPPED_CODE] == [
-        "communications.1.encryption"
+    assert report.c2_channels[0].encryption == CELL
+    assert DROPPED_CODE not in [code for code, _subject, _message in records]
+    assert (HELD_KEPT_CODE, "communications.1.encryption") in [
+        (code, subject) for code, subject, _message in records
     ]
 
 
@@ -595,9 +597,8 @@ _PASSING_ENDS = (
     "every sentence of which is answered: rewrite it on the source that states otherwise, "
     "citing an entry that source cites; keep it naming the source you read and found agreeing, "
     'with "quote": its words that state the same thing, copied exactly, or with "sources": [] '
-    'and "reason" where no source speaks of it; or drop it with "reason". A drop, or a rewrite '
-    "on a source that the "
-    "checks refuse a second time, leaves it out of the report, and "
+    'and "reason" where no source speaks of it; or drop it with "reason". Only a drop leaves '
+    "it out of the report, and "
 )
 _CELL_TOLD = (
     f"communications.1.encryption is a table cell, {_PASSING_ENDS}a cell left with no sentence "
@@ -848,9 +849,8 @@ def test_a_cell_the_ledger_holds_is_asked_again_after_an_empty_answer_told_its_e
             "keep of it as written is refused, and the same words with a citation added are a "
             "keep; rewrite it in your own words on the lines shown, citing the entry they come "
             "from, saying what the lines show and what stays unknown, each denial in it "
-            "followed at once by the entry it rests on, one shown for it, or drop it. A drop, or "
-            "a rewrite on a source that the "
-            "checks refuse a second time, leaves it out of the report, and a cell left "
+            "followed at once by the entry it rests on, one shown for it, or drop it. Only a "
+            "drop leaves it out of the report, and a cell left "
             'with no sentence prints "-". Answer with every row again, this one included.',
         ),
         (
@@ -879,9 +879,8 @@ def test_a_refusal_for_a_cell_the_ledger_holds_says_what_it_is_once() -> None:
             "it as written is refused, and the same words with a citation added are a keep; "
             "rewrite it in your own words on the lines shown, citing the entry they come from, "
             "saying what the lines show and what stays unknown, each denial in it followed at "
-            "once by the entry it rests on, one shown for it, or drop it. A drop, or a rewrite "
-            "on a source that the "
-            "checks refuse a second time, leaves it out of the report, and a cell left with no "
+            "once by the entry it rests on, one shown for it, or drop it. Only a drop leaves "
+            "it out of the report, and a cell left with no "
             "sentence "
             'prints "-". communications.1.encryption is a table cell, every sentence of which is '
             "answered.",

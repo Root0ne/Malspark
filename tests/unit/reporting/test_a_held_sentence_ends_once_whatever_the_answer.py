@@ -44,10 +44,7 @@ from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_
 )
 
 FIRST = "The gate reads a host mode [ev_0107]."
-_LEFT_OUT = (
-    "A drop, or a rewrite on a source that the checks refuse a second time, leaves it out of the "
-    "report."
-)
+_LEFT_OUT = "Only a drop leaves it out of the report."
 _HELD = "held on what ledger.1 holds lines on"
 _BACKGROUND = "12.3 Background"
 _HELD_LIMITATIONS = (

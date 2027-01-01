@@ -42,10 +42,7 @@ from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_
 
 # A sentence of the same passage no gate holds, which stays where it stands.
 FIRST = "The gate reads a host mode [ev_0107]."
-_LEFT_OUT = (
-    "A drop, or a rewrite on a source that the checks refuse a second time, leaves it out of the "
-    "report."
-)
+_LEFT_OUT = "Only a drop leaves it out of the report."
 # The limitations label once the paragraph is held to the failed calls, as a record cuts it.
 _HELD_LIMITATIONS = (
     "11. Limitations, the composed paragraph (each sentence saying a call failed or a reading "

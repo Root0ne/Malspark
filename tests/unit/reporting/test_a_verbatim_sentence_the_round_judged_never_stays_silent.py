@@ -116,7 +116,7 @@ def test_the_question_states_the_three_ends_and_the_sources_of_a_drop() -> None:
     assert (
         'or drop it naming in "sources" the source it contradicts (a fact, a section 5 '
         "passage, a debate round or a passage marked (verbatim, a source only)), with "
-        '"reason". A drop or a rewrite naming such a source leaves it '
+        '"reason". A drop naming such a source leaves it '
         "out of the analyst report, which the bundle prints whole; a drop naming no such "
         "source is recorded as asked about and left standing."
     ) in text

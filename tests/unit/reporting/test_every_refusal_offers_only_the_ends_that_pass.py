@@ -397,13 +397,14 @@ def _cells(subject: _Subject, answer: Any) -> set[tuple[str, str, str]]:
 def _end(subject: _Subject, answer: Any) -> str:
     """What the round does with the subject's sentence where ``answer`` is its last."""
     report, passages, payload, citable, entries = _asked(subject, answer)
-    apply_rows(payload, passages, citable=citable, entries=entries)
+    _counts, records = apply_rows(payload, passages, citable=citable, entries=entries)
     after = next(
         (p.text for p in passages_of(report, entries=_ledger()) if p.id == subject.pid), ""
     )
-    if "The ledger lists the code" in after:
-        # Of a sentence saying nothing but that the routine was not read, the fact stands alone.
-        assert subject.sentence.rstrip(".") not in after
+    if any(r.code == agreement.QUALIFIED_CODE for r in records):
+        # A sentence saying nothing but that the routine was not read gives way to the fact; any
+        # other stands with the fact after it.
+        assert "ledger lists the code" in after
         return "appended"
     if subject.sentence in after:
         return "as written"
@@ -524,10 +525,7 @@ _UNKEPT = (
 )
 _DENIAL = "each denial in it followed at once by the entry it rests on, one shown for it"
 _LEFT_OUT = "If no answer for it passes the checks, it is left out of the report"
-_TWICE = (
-    "A drop, or a rewrite on a source that the checks refuse a second time, leaves it out of the "
-    "report"
-)
+_TWICE = "Only a drop leaves it out of the report"
 _DASH = 'a cell left with no sentence prints "-"'
 _NOT_PRINTED = "a bullet left with no sentence is not printed"
 _CELL_IS = "communications.1.encryption is a table cell, every sentence of which is answered"
@@ -590,7 +588,7 @@ TABLE: dict[str, list[str]] = {
         f"entry a source rests on, or keep the sentence. {_CELL_IS}: {_WHOLE}. {_TWICE}, and "
         f"{_DASH}.",
     ],
-    "cell | rewrite, citing an entry not shown | -": [
+    "cell | rewrite, citing an entry not shown | as written": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
         "ev_0999, which neither its sources nor communications.1.encryption cite. Cite only "
         "what the sources you name, or the passage itself, cite.",
@@ -599,20 +597,20 @@ TABLE: dict[str, list[str]] = {
         f"report.citation_not_evidence at sentences.0.rewrite: {_NOT_SHOWN} {_CELL_IS}: "
         f"{_WHOLE}. {_TWICE}, and {_DASH}.",
     ],
-    "cell | rewrite, saying a redone call failed | -": [
+    "cell | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of "
         "communications.1.encryption: the rewrite still says a call failed or a reading could "
         "not be made, but a later call redid it (ev_0101 by ev_0107). Cite ev_0107 and say "
         f"what it answered, or keep the sentence. {_CELL_IS}: {_WHOLE}. {_TWICE}, and "
         f"{_DASH}.",
     ],
-    "cell | rewrite, a count the ledger does not hold | -": [
+    "cell | rewrite, a count the ledger does not hold | as written": [
         "agreement.failure_count at sentences.0.rewrite: row 1: communications.1.encryption "
         "gives failed calls a number the ledger's count (calls.1: 1 failed, 1 of them redone, "
         f"0 not redone) does not. State the ledger's count, or no number. {_CELL_IS}: {_WHOLE}. "
         f"{_TWICE}, and {_DASH}.",
     ],
-    "cell | rewrite, calling listed code not read | -": [
+    "cell | rewrite, calling listed code not read | as written": [
         "agreement.unread_standing at sentences.0.rewrite: communications.1.encryption: the "
         "rewrite 'The routine at 0x5a10 was not read [ev_0107].' of 'Not established.' still "
         "calls code not read that the ledger lists (listed.1: 0x2475a10 (offset 0x5a10): "
@@ -656,7 +654,7 @@ TABLE: dict[str, list[str]] = {
         f"entry a source rests on, or keep the sentence. {_BULLET_IS}: {_WHOLE}. {_TWICE}, "
         f"and {_NOT_PRINTED}.",
     ],
-    "bullet | rewrite, citing an entry not shown | not printed": [
+    "bullet | rewrite, citing an entry not shown | as written": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
         "ev_0999, which neither its sources nor capability_summary.1 cite. Cite only what the "
         "sources you name, or the passage itself, cite.",
@@ -668,7 +666,7 @@ TABLE: dict[str, list[str]] = {
         f"report.citation_not_evidence at sentences.0.rewrite: {_NOT_SHOWN} {_BULLET_IS}: "
         f"{_WHOLE}. {_TWICE}, and {_NOT_PRINTED}.",
     ],
-    "bullet | rewrite, saying a redone call failed | not printed": [
+    "bullet | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of "
         "capability_summary.1: the rewrite still says a call failed or a reading could not be "
         "made, but a later call redid it (ev_0101 by ev_0107). Cite ev_0107 and say what it "
@@ -677,7 +675,7 @@ TABLE: dict[str, list[str]] = {
         "ev_0107, which the rewrite does not. Keep every id the sentence cites, or keep the "
         f"sentence. {_BULLET_IS}: {_WHOLE}. {_TWICE}, and {_NOT_PRINTED}.",
     ],
-    "bullet | rewrite, a count the ledger does not hold | not printed": [
+    "bullet | rewrite, a count the ledger does not hold | as written": [
         "agreement.failure_count at sentences.0.rewrite: row 1: capability_summary.1 gives "
         "failed calls a number the ledger's count (calls.1: 1 failed, 1 of them redone, 0 not "
         f"redone) does not. State the ledger's count, or no number. {_BULLET_IS}: {_WHOLE}. "
@@ -738,7 +736,7 @@ TABLE: dict[str, list[str]] = {
         f"from, saying what the lines show and what stays unknown, {_DENIAL}, or drop it. "
         f"{_TWICE}, and {_DASH}.",
     ],
-    "held cell | rewrite, citing an entry not shown | -": [
+    "held cell | rewrite, citing an entry not shown | as written": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
         "ev_0999, which neither its sources nor communications.1.encryption cite. Cite only "
         "what the sources you name, or the passage itself, cite.",
@@ -752,7 +750,7 @@ TABLE: dict[str, list[str]] = {
         "shown, citing the entry they come from, saying what the lines show and what stays "
         f"unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
     ],
-    "held cell | rewrite, saying a redone call failed | -": [
+    "held cell | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of "
         "communications.1.encryption: it says a call failed or a reading could not be made, "
         "while a later call redid it (ev_0101 by ev_0107). Rewrite it citing ev_0107 and saying "
@@ -823,7 +821,7 @@ TABLE: dict[str, list[str]] = {
         f"they come from, saying what the lines show and what stays unknown, {_DENIAL}, or drop "
         f"it. {_TWICE}, and {_NOT_PRINTED}.",
     ],
-    "held bullet | rewrite, citing an entry not shown | not printed": [
+    "held bullet | rewrite, citing an entry not shown | as written": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
         "ev_0999, which neither its sources nor capability_summary.2 cite. Cite only what the "
         "sources you name, or the passage itself, cite.",
@@ -837,7 +835,7 @@ TABLE: dict[str, list[str]] = {
         "lines shown, citing the entry they come from, saying what the lines show and what "
         f"stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_NOT_PRINTED}.",
     ],
-    "held bullet | rewrite, saying a redone call failed | not printed": [
+    "held bullet | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of "
         "capability_summary.2: it says a call failed or a reading could not be made, while a "
         "later call redid it (ev_0101 by ev_0107). Rewrite it citing ev_0107 and saying what it "
@@ -898,7 +896,7 @@ TABLE: dict[str, list[str]] = {
         "the ids its sources cite, and sources that cite none ground no rewrite. Cite the entry "
         "a source rests on, or keep the sentence.",
     ],
-    "conclusion | rewrite, citing an entry not shown | left out": [
+    "conclusion | rewrite, citing an entry not shown | as written": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
         "ev_0999, which neither its sources nor conclusion cite. Cite only what the sources you "
         "name, or the passage itself, cite.",
@@ -909,7 +907,7 @@ TABLE: dict[str, list[str]] = {
         "the ids its sources cite. Cite the entry a source rests on, or keep the sentence.",
         f"report.citation_not_evidence at sentences.0.rewrite: {_NOT_SHOWN}",
     ],
-    "conclusion | rewrite, saying a redone call failed | left out": [
+    "conclusion | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of conclusion: the "
         "rewrite still says a call failed or a reading could not be made, but a later call "
         "redid it (ev_0101 by ev_0107). Cite ev_0107 and say what it answered, or keep the "
@@ -918,7 +916,7 @@ TABLE: dict[str, list[str]] = {
         "ev_0107, which the rewrite does not. Keep every id the sentence cites, or keep the "
         "sentence.",
     ],
-    "conclusion | rewrite, a count the ledger does not hold | left out": [
+    "conclusion | rewrite, a count the ledger does not hold | as written": [
         "agreement.failure_count at sentences.0.rewrite: row 1: conclusion gives failed calls a "
         "number the ledger's count (calls.1: 1 failed, 1 of them redone, 0 not redone) does "
         "not. State the ledger's count, or no number.",
@@ -955,7 +953,7 @@ TABLE: dict[str, list[str]] = {
         "the ids its sources cite, and sources that cite none ground no rewrite. Cite the entry "
         "a source rests on, or keep the sentence.",
     ],
-    "limitations | rewrite, citing an entry not shown | left out": [
+    "limitations | rewrite, citing an entry not shown | as written": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
         "ev_0999, which neither its sources nor limitations cite. Cite only what the sources "
         "you name, or the passage itself, cite.",
@@ -966,12 +964,12 @@ TABLE: dict[str, list[str]] = {
         "the ids its sources cite. Cite the entry a source rests on, or keep the sentence.",
         f"report.citation_not_evidence at sentences.0.rewrite: {_NOT_SHOWN}",
     ],
-    "limitations | rewrite, misreading entries | left out": [
+    "limitations | rewrite, misreading entries | as written": [
         f"report.citation_wrong_entry at sentences.0.rewrite: {_WRONG_ENTRY}",
         f"report.entry_contents_misstated at sentences.0.rewrite: {_MISSTATED}",
         f"report.absence_contradicts_ledger at sentences.0.rewrite: {_NOT_READ}",
     ],
-    "limitations | rewrite, saying a redone call failed | left out": [
+    "limitations | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of limitations: "
         "the rewrite still says a call failed or a reading could not be made, but a later call "
         "redid it (ev_0101 by ev_0107). Cite ev_0107 and say what it answered, or keep the "
@@ -980,7 +978,7 @@ TABLE: dict[str, list[str]] = {
         "ev_0107, which the rewrite does not. Keep every id the sentence cites, or keep the "
         "sentence.",
     ],
-    "limitations | rewrite, a count the ledger does not hold | left out": [
+    "limitations | rewrite, a count the ledger does not hold | as written": [
         "agreement.failure_count at sentences.0.rewrite: row 1: limitations gives failed calls "
         "a number the ledger's count (calls.1: 1 failed, 1 of them redone, 0 not redone) does "
         "not. State the ledger's count, or no number.",
@@ -1106,7 +1104,7 @@ TABLE: dict[str, list[str]] = {
         f"your own words on the lines shown, citing an entry the fact cites, {_DENIAL}; or drop "
         f"it. {_TWICE}.",
     ],
-    "held body | rewrite, misreading entries | left out": [
+    "held body | rewrite, misreading entries | as written": [
         "agreement.rewrite_drops_citation at sentences.0.rewrite: row 1: the sentence cites "
         "ev_0109, which the rewrite does not. Keep every id the sentence cites, or keep it "
         'naming ledger.1, with "quote": words inside one of its rows that name what the '
@@ -1119,7 +1117,7 @@ TABLE: dict[str, list[str]] = {
         f"words on the lines shown, citing an entry the fact cites, {_DENIAL}; or drop it. "
         f"{_TWICE}.",
     ],
-    "held body | rewrite, saying a redone call failed | left out": [
+    "held body | rewrite, saying a redone call failed | as written": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of introduction: "
         "the rewrite still says a call failed or a reading could not be made, but a later call "
         "redid it (ev_0101 by ev_0107). Cite ev_0107 and say what it answered, or keep it "
@@ -1515,7 +1513,9 @@ TABLE: dict[str, list[str]] = {
         "rewrite it on the source that states otherwise, citing an entry that source cites, or "
         'drop it with "reason".',
     ],
-    "conclusion failed | no row | as written": [
+    # The ledger says otherwise of the sentence (the call it says failed was
+    # redone), which never stands, answered or not.
+    "conclusion failed | no row | left out": [
         "agreement.held_unlisted at [conclusion]: conclusion holds a sentence of a closing "
         "section, every one of which is answered, and no row lists this sentence: 'The "
         f"decompile of 0x5a10 failed [ev_0101].'. List it: {_UNKEPT}. {_EVERY_ROW}",
@@ -1846,7 +1846,7 @@ TABLE: dict[str, list[str]] = {
         "what it names: it names what ledger.1 holds lines on: a keep of it as written is "
         "refused, and the same words with a citation added are a keep; rewrite it in your own "
         "words on the lines shown, citing the entry they come from, saying what the lines show "
-        f"and what stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"and what stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
         "agreement.failure_redone at sentences.0.decision: row 1: communications.1.encryption "
         "keeps the sentence, but it says a call failed or a reading could not be made, while a "
         "later call redid it (ev_0101 by ev_0107). Rewrite it citing ev_0107 and saying what it "
@@ -1870,7 +1870,7 @@ TABLE: dict[str, list[str]] = {
         "what it names: it names what ledger.1 holds lines on: a keep of it as written is "
         "refused, and the same words with a citation added are a keep; rewrite it in your own "
         "words on the lines shown, citing the entry they come from, saying what the lines show "
-        f"and what stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"and what stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
         "agreement.failure_redone at sentences.0.decision: row 1: communications.1.encryption "
         "keeps the sentence, but it says a call failed or a reading could not be made, while a "
         "later call redid it (ev_0101 by ev_0107). Rewrite it citing ev_0107 and saying what it "
@@ -1886,7 +1886,7 @@ TABLE: dict[str, list[str]] = {
         f"their ids. {_CELL_IS}: it names what ledger.1 holds lines on: a keep of it as written "
         "is refused, and the same words with a citation added are a keep; rewrite it in your "
         "own words on the lines shown, citing the entry they come from, saying what the lines "
-        f"show and what stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"show and what stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
         "agreement.unread_standing at [communications.1.encryption]: "
         "communications.1.encryption: 'Which export the loader calls is not established, the "
         "routine at 0x5a10 was not read, the decompile of 0x5a10 failed and five tool calls "
@@ -1897,7 +1897,7 @@ TABLE: dict[str, list[str]] = {
         "it names what ledger.1 holds lines on: a keep of it as written is refused, and the "
         "same words with a citation added are a keep; rewrite it in your own words on the "
         "lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
     ],
     "held cell twice | rewrite, misreading entries | -": [
         "agreement.unread_standing at sentences.0.rewrite: communications.1.encryption: the "
@@ -1923,7 +1923,7 @@ TABLE: dict[str, list[str]] = {
         "names what ledger.1 holds lines on: a keep of it as written is refused, and the same "
         "words with a citation added are a keep; rewrite it in your own words on the lines "
         "shown, citing the entry they come from, saying what the lines show and what stays "
-        f"unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
     ],
     "held cell twice | rewrite, its absence again on the listing | -": [
         "agreement.unread_standing at sentences.0.rewrite: communications.1.encryption: the "
@@ -1944,7 +1944,7 @@ TABLE: dict[str, list[str]] = {
         "ledger.1 holds lines on: a keep of it as written is refused, and the same words with "
         "a citation added are a keep; rewrite it in your own words on the lines shown, citing "
         "the entry they come from, saying what the lines show and what stays unknown, "
-        f"{_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"{_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
         "agreement.unread_standing at sentences.0.decision: communications.1.encryption: "
         "'Which export the loader calls is not established, the routine at 0x5a10 was not "
         "read, the decompile of 0x5a10 failed and five tool calls failed [ev_0101] [ev_0104].' "
@@ -1960,7 +1960,9 @@ TABLE: dict[str, list[str]] = {
         "listed.1 states otherwise. Leave that clause out and state what the fact states, "
         f"keeping what else the sentence says that no source contradicts. {_CELL_IS}.",
     ],
-    "held cell twice | rows naming no sentence of it | as written": [
+    # The ledger says otherwise of the sentence (0x5a10 is listed), also beside a count it gives
+    # wrong, which never stands, answered or not.
+    "held cell twice | rows naming no sentence of it | -": [
         "agreement.sentence_not_found at sentences.0.sentence: row 1: the sentence does not "
         "stand in communications.1.encryption as copied. Copy the whole sentence as the passage "
         "writes it; it must stand there once.",
@@ -1980,9 +1982,11 @@ TABLE: dict[str, list[str]] = {
         "it names what ledger.1 holds lines on: a keep of it as written is refused, and the "
         "same words with a citation added are a keep; rewrite it in your own words on the "
         "lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
     ],
-    "held cell twice | no row | as written": [
+    # The ledger says otherwise of the sentence (0x5a10 is listed), also beside a count it gives
+    # wrong, which never stands, answered or not.
+    "held cell twice | no row | -": [
         "agreement.unread_standing at [communications.1.encryption]: "
         "communications.1.encryption: 'Which export the loader calls is not established, the "
         "routine at 0x5a10 was not read, the decompile of 0x5a10 failed and five tool calls "
@@ -1993,7 +1997,7 @@ TABLE: dict[str, list[str]] = {
         "it names what ledger.1 holds lines on: a keep of it as written is refused, and the "
         "same words with a citation added are a keep; rewrite it in your own words on the "
         "lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_DASH}.",
+        f"stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_DASH}.",
     ],
     "held bullet twice | keep, no source, no reason | not printed": [
         "agreement.unknown_source at sentences.0.sources: row 1 names no source; leaving it "
@@ -2012,7 +2016,7 @@ TABLE: dict[str, list[str]] = {
         "it names what ledger.1 holds lines on: a keep of it as written is refused, and the "
         "same words with a citation added are a keep; rewrite it in your own words on the "
         "lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_NOT_PRINTED}.",
+        f"stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_NOT_PRINTED}.",
         "agreement.failure_redone at sentences.0.decision: row 1: capability_summary.2 keeps "
         "the sentence, but it says a call failed or a reading could not be made, while a later "
         "call redid it (ev_0101 by ev_0107). Rewrite it citing ev_0107 and saying what it "
@@ -2036,7 +2040,7 @@ TABLE: dict[str, list[str]] = {
         "it names what ledger.1 holds lines on: a keep of it as written is refused, and the "
         "same words with a citation added are a keep; rewrite it in your own words on the "
         "lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_NOT_PRINTED}.",
+        f"stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_NOT_PRINTED}.",
         "agreement.failure_redone at sentences.0.decision: row 1: capability_summary.2 keeps "
         "the sentence, but it says a call failed or a reading could not be made, while a later "
         "call redid it (ev_0101 by ev_0107). Rewrite it citing ev_0107 and saying what it "
@@ -2052,7 +2056,7 @@ TABLE: dict[str, list[str]] = {
         f"{_HELD_BULLET_IS}: it names what ledger.1 holds lines on: a keep of it as written is "
         "refused, and the same words with a citation added are a keep; rewrite it in your own "
         "words on the lines shown, citing the entry they come from, saying what the lines show "
-        f"and what stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_NOT_PRINTED}.",
+        f"and what stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_NOT_PRINTED}.",
         "agreement.unread_standing at [capability_summary.2]: capability_summary.2: 'Which "
         "export the loader calls is not established, the routine at 0x5a10 was not read, the "
         "decompile of 0x5a10 failed and five tool calls failed [ev_0101] [ev_0104].' calls "
@@ -2063,7 +2067,7 @@ TABLE: dict[str, list[str]] = {
         "on: a keep of it as written is refused, and the same words with a citation added are "
         "a keep; rewrite it in your own words on the lines shown, citing the entry they come "
         f"from, saying what the lines show and what stays unknown, {_DENIAL}, or drop it. "
-        f"{_TWICE}, and {_NOT_PRINTED}.",
+        f"{_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "held bullet twice | rewrite, misreading entries | not printed": [
         "agreement.unread_standing at sentences.0.rewrite: capability_summary.2: the rewrite "
@@ -2089,7 +2093,7 @@ TABLE: dict[str, list[str]] = {
         f"{_HELD_BULLET_IS}: it names what ledger.1 holds lines on: a keep of it as written is "
         "refused, and the same words with a citation added are a keep; rewrite it in your own "
         "words on the lines shown, citing the entry they come from, saying what the lines show "
-        f"and what stays unknown, {_DENIAL}, or drop it. {_TWICE}, and {_NOT_PRINTED}.",
+        f"and what stays unknown, {_DENIAL}, or drop it. {_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "held bullet twice | rewrite, its absence again on the listing | not printed": [
         "agreement.unread_standing at sentences.0.rewrite: capability_summary.2: the rewrite "
@@ -2109,7 +2113,7 @@ TABLE: dict[str, list[str]] = {
         "holds lines on: a keep of it as written is refused, and the same words with a "
         "citation added are a keep; rewrite it in your own words on the lines shown, citing "
         "the entry they come from, saying what the lines show and what stays unknown, "
-        f"{_DENIAL}, or drop it. {_TWICE}, and {_NOT_PRINTED}.",
+        f"{_DENIAL}, or drop it. {_LEFT_OUT}, and {_NOT_PRINTED}.",
         "agreement.unread_standing at sentences.0.decision: capability_summary.2: 'Which "
         "export the loader calls is not established, the routine at 0x5a10 was not read, the "
         "decompile of 0x5a10 failed and five tool calls failed [ev_0101] [ev_0104].' calls "
@@ -2125,7 +2129,9 @@ TABLE: dict[str, list[str]] = {
         "listed.1 states otherwise. Leave that clause out and state what the fact states, "
         f"keeping what else the sentence says that no source contradicts. {_HELD_BULLET_IS}.",
     ],
-    "held bullet twice | rows naming no sentence of it | as written": [
+    # The ledger says otherwise of the sentence (0x5a10 is listed), also beside a count it gives
+    # wrong, which never stands, answered or not.
+    "held bullet twice | rows naming no sentence of it | not printed": [
         "agreement.sentence_not_found at sentences.0.sentence: row 1: the sentence does not "
         "stand in capability_summary.2 as copied. Copy the whole sentence as the passage writes "
         "it; it must stand there once.",
@@ -2145,9 +2151,11 @@ TABLE: dict[str, list[str]] = {
         "on: a keep of it as written is refused, and the same words with a citation added are "
         "a keep; rewrite it in your own words on the lines shown, citing the entry they come "
         f"from, saying what the lines show and what stays unknown, {_DENIAL}, or drop it. "
-        f"{_TWICE}, and {_NOT_PRINTED}.",
+        f"{_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
-    "held bullet twice | no row | as written": [
+    # The ledger says otherwise of the sentence (0x5a10 is listed), also beside a count it gives
+    # wrong, which never stands, answered or not.
+    "held bullet twice | no row | not printed": [
         "agreement.unread_standing at [capability_summary.2]: capability_summary.2: 'Which "
         "export the loader calls is not established, the routine at 0x5a10 was not read, the "
         "decompile of 0x5a10 failed and five tool calls failed [ev_0101] [ev_0104].' calls "
@@ -2158,7 +2166,7 @@ TABLE: dict[str, list[str]] = {
         "on: a keep of it as written is refused, and the same words with a citation added are "
         "a keep; rewrite it in your own words on the lines shown, citing the entry they come "
         f"from, saying what the lines show and what stays unknown, {_DENIAL}, or drop it. "
-        f"{_TWICE}, and {_NOT_PRINTED}.",
+        f"{_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "held limitations twice | keep, no source, no reason | left out": [
         "agreement.unknown_source at sentences.0.sources: row 1 names no source; leaving it "
@@ -2287,7 +2295,7 @@ TABLE: dict[str, list[str]] = {
         f"ev_0107 answered, citing it, {_DENIAL}, or drop it; the same words with a citation "
         f"added are a keep. {_LEFT_OUT}.",
     ],
-    "held body twice | keep, no source, no reason | as written": [
+    "held body twice | keep, no source, no reason | appended": [
         "agreement.unknown_source at sentences.0.sources: row 1 names no source; "
         f"leaving it out, give the reason. {_TWICE}.",
         "agreement.keep_unquoted at sentences.0.sources: row 1: introduction keeps "
@@ -2313,7 +2321,7 @@ TABLE: dict[str, list[str]] = {
         f" lines shown, citing an entry the fact cites, {_DENIAL}; or drop it. "
         f"{_TWICE}.",
     ],
-    "held body twice | keep, no source, a reason | as written": [
+    "held body twice | keep, no source, a reason | appended": [
         "agreement.keep_unquoted at sentences.0.sources: row 1: introduction keeps "
         "'The runtime result of `QueryHostMode` is not known, the routine at 0x5a10 "
         "was not read and five tool calls failed [ev_0109].' naming no source, but "
@@ -2337,7 +2345,7 @@ TABLE: dict[str, list[str]] = {
         f" lines shown, citing an entry the fact cites, {_DENIAL}; or drop it. "
         f"{_TWICE}.",
     ],
-    "held body twice | drop, naming a passage as its source | as written": [
+    "held body twice | drop, naming a passage as its source | appended": [
         "agreement.unknown_source at sentences.0.sources: row 1 names "
         "executive_summary as what states otherwise than introduction, but only the "
         "facts, the section 5 passages and the debate rounds listed are sources. Name"
@@ -2356,7 +2364,7 @@ TABLE: dict[str, list[str]] = {
         f" lines shown, citing an entry the fact cites, {_DENIAL}; or drop it. "
         f"{_TWICE}.",
     ],
-    "held body twice | rewrite, citing an entry not shown | as written": [
+    "held body twice | rewrite, citing an entry not shown | appended": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite"
         " cites ev_0999, which neither its sources nor introduction cite. Cite only "
         f"what the sources you name, or the passage itself, cite. {_TWICE}.",
@@ -2382,7 +2390,7 @@ TABLE: dict[str, list[str]] = {
         "rewrite it in your own words on the lines shown, citing an entry the fact "
         f"cites, {_DENIAL}; or drop it. {_TWICE}.",
     ],
-    "held body twice | rewrite, its absence again on the listing | as written": [
+    "held body twice | rewrite, its absence again on the listing | appended": [
         "agreement.unread_standing at sentences.0.rewrite: introduction: the rewrite "
         "'The runtime result of `QueryHostMode` is not known, the routine at 0x5a10 "
         "was not read and five tool calls failed [ev_0109] [ev_0107].' of 'The "
@@ -2410,7 +2418,7 @@ TABLE: dict[str, list[str]] = {
         "state what the fact states, keeping what else the sentence says that no "
         f"source contradicts. {_TWICE}.",
     ],
-    "held body twice | rows naming no sentence of it | as written": [
+    "held body twice | rows naming no sentence of it | appended": [
         "agreement.sentence_not_found at sentences.0.sentence: row 1: the sentence "
         "does not stand in introduction as copied. Copy the whole sentence as the "
         "passage writes it; it must stand there once.",
@@ -2432,7 +2440,7 @@ TABLE: dict[str, list[str]] = {
         f" lines shown, citing an entry the fact cites, {_DENIAL}; or drop it. "
         f"{_TWICE}.",
     ],
-    "held body twice | no row | as written": [
+    "held body twice | no row | appended": [
         "agreement.unread_standing at [introduction]: introduction: 'The runtime "
         "result of `QueryHostMode` is not known, the routine at 0x5a10 was not read "
         "and five tool calls failed [ev_0109].' calls code not read that the ledger "
@@ -2582,6 +2590,10 @@ def _assert_the_end_said(subject: _Subject, answer: Any, end: str | None = None)
         assert not any(_LEFT_OUT.lower() in s.lower() for s in said)
     elif done in ("-", "not printed"):
         assert stated == {done, "left out"}
+    elif subject.kind in _HELD_KINDS and done == "appended":
+        # Beside it, that a drop leaves the sentence out.
+        assert stated == {done, "left out"}
+        assert not any(_LEFT_OUT.lower() in s.lower() for s in said)
     elif subject.kind in _HELD_KINDS:
         assert stated == {done}
     else:
@@ -2859,8 +2871,8 @@ PROMPTED: dict[str, list[str]] = {
         " a keep of it as written is refused, and the same words with a citation "
         "added are a keep; rewrite it in your own words on the lines shown, citing "
         "the entry they come from, saying what the lines show and what stays unknown,"
-        f" {_DENIAL}, or drop it; a drop, or a rewrite on a source that the checks "
-        'refuse a second time, leaves it out of the report: "Which export the loader '
+        f" {_DENIAL}, or drop it; only a drop leaves "
+        'it out of the report: "Which export the loader '
         'calls is not established [ev_0104]." (ledger.1)',
     ],
     "held bullet": [
@@ -2872,8 +2884,8 @@ PROMPTED: dict[str, list[str]] = {
         " of it as written is refused, and the same words with a citation added are a"
         " keep; rewrite it in your own words on the lines shown, citing the entry "
         "they come from, saying what the lines show and what stays unknown, "
-        f"{_DENIAL}, or drop it; a drop, or a rewrite on a source that the checks "
-        'refuse a second time, leaves it out of the report: "Which export the loader '
+        f"{_DENIAL}, or drop it; only a drop leaves "
+        'it out of the report: "Which export the loader '
         'calls is not established [ev_0104]." (ledger.1)',
     ],
     "conclusion count": [
@@ -2914,9 +2926,8 @@ PROMPTED: dict[str, list[str]] = {
         "fact shows (an API's call lines, an export, a decoded text); keep it naming "
         'that fact, with "quote": words inside one of its rows that name what the '
         "sentence names, copied exactly; or rewrite it in your own words on the lines"
-        f" shown, citing an entry the fact cites, {_DENIAL}; or drop it; a drop, or a "
-        "rewrite on a source that the checks refuse a second time, leaves it out of "
-        'the report: "The runtime result of `QueryHostMode` is not known [ev_0109]." '
+        f" shown, citing an entry the fact cites, {_DENIAL}; or drop it; only a drop leaves "
+        'it out of the report: "The runtime result of `QueryHostMode` is not known [ev_0109]." '
         "(ledger.1)",
     ],
     "held body twice": [
@@ -2926,10 +2937,9 @@ PROMPTED: dict[str, list[str]] = {
         "  [introduction] each of these denies something and names what a ledger.N "
         "fact shows (an API's call lines, an export, a decoded text); a keep of it is"
         " refused whatever it names; rewrite it in your own words on the lines shown,"
-        f" citing an entry the fact cites, {_DENIAL}; or drop it; a drop, or a rewrite"
-        " on a source that the checks refuse a second time, leaves it out of the "
-        'report: "The runtime result of `QueryHostMode` is not known, the routine at '
-        '0x5a10 was not read and five tool calls failed [ev_0109]." (ledger.1)',
+        f" citing an entry the fact cites, {_DENIAL}; or drop it; only a drop leaves"
+        ' it out of the report: "The runtime result of `QueryHostMode` is not known, the routine '
+        'at 0x5a10 was not read and five tool calls failed [ev_0109]." (ledger.1)',
     ],
 }
 

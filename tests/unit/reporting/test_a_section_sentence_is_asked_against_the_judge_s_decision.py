@@ -777,9 +777,7 @@ def test_the_refusal_on_a_judge_passage_tells_the_end_the_round_gives(decision: 
     # every refusal of it once, as for any held sentence.
     assert "of the judge's decision" in found[0].message
     assert "stands as written" not in said
-    assert all(
-        v.message.count("that the checks refuse a second time, leaves it out") == 1 for v in found
-    )
+    assert all(v.message.count("Only a drop leaves it out") == 1 for v in found)
     counts, records = apply_rows(
         {"sentences": [row]}, passages_of(report, entries=ledger), citable=citable
     )
@@ -1268,4 +1266,8 @@ def test_a_drop_on_the_judge_s_decision_where_none_passes_opens_a_turn_and_is_re
     calls, _counts, by_code, unresolved, _report = _asked_of(_host_summary, [row], [row])
     # A refusal of the drop itself, not a question beside one: asked again, counted, recorded.
     assert calls == 2 and by_code.get(UNKNOWN_SOURCE_CODE)
-    assert [code for code, _message in unresolved] == [UNKNOWN_SOURCE_CODE]
+    # The sentence stands, and its own record says so.
+    assert [code for code, _message in unresolved] == [
+        UNKNOWN_SOURCE_CODE,
+        agreement.HELD_KEPT_CODE,
+    ]

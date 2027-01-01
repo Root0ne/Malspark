@@ -20,6 +20,7 @@ from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import (
     DROPPED_CODE,
+    HELD_KEPT_CODE,
     KEEP_UNQUOTED_CODE,
     QUALIFIED_CODE,
     REWRITE_UNGROUNDED_CODE,
@@ -43,10 +44,7 @@ from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_
 
 # A sentence of the same passage no gate holds, which stays where it stands.
 FIRST = "The gate reads a host mode [ev_0107]."
-_LEFT_OUT = (
-    "A drop, or a rewrite on a source that the checks refuse a second time, leaves it out of the "
-    "report."
-)
+_LEFT_OUT = "Only a drop leaves it out of the report."
 # The entries the round is shown for the held sentence: the ones ledger.1 cites.
 _SHOWN = "ev_0102, ev_0107, ev_0109"
 
@@ -106,7 +104,7 @@ def test_a_denial_in_a_rewrite_is_followed_at_once_by_an_entry_shown_for_it() ->
     assert findings == []
     assert counts["rewritten"] == 1 and counts["dropped"] == 0
     assert records == [(REWRITTEN_CODE, "", _rewritten(cited))]
-    # The citation only in another clause: refused, with the full message, and left out.
+    # The citation only in another clause: refused, with the full message; the sentence stands.
     elsewhere = f"{lead} what it returns at run time is not recorded."
     report = _background()
     findings, counts, records = _answered(
@@ -115,16 +113,15 @@ def test_a_denial_in_a_rewrite_is_followed_at_once_by_an_entry_shown_for_it() ->
     assert findings == [
         (REWRITE_UNGROUNDED_CODE, _uncited_denial("what it returns at run time is not recorded."))
     ]
-    assert counts["dropped"] == 1 and counts["rewritten"] == 0
-    assert report.intro_background == FIRST
+    assert counts["dropped"] == 0 and counts["rewritten"] == 0
+    assert report.intro_background == f"{FIRST} {_UNKNOWN}"
     assert records == [
         (
-            DROPPED_CODE,
+            HELD_KEPT_CODE,
             "introduction",
-            _left_out(
-                "no rewrite of it passed the checks; held on what ledger.1 holds lines on: "
-                "agreement.rewrite_ungrounded"
-            ),
+            "The agreement question's answer for a sentence of 12.3 Background, a rewrite, was "
+            f"refused by the checks (agreement.rewrite_ungrounded): {_UNKNOWN!r} stands as "
+            "written.",
         )
     ]
 
@@ -139,8 +136,8 @@ def test_a_denial_followed_by_an_entry_not_shown_for_the_sentence_is_refused() -
         report, _row(_UNKNOWN, "rewrite", ["ledger.1"], rewrite=rewrite)
     )
     assert findings == [(REWRITE_UNGROUNDED_CODE, _uncited_denial("its result is not recorded"))]
-    assert counts["dropped"] == 1
-    assert [code for code, _subject, _message in records] == [DROPPED_CODE]
+    assert counts["dropped"] == 0
+    assert [code for code, _subject, _message in records] == [HELD_KEPT_CODE]
 
 
 def test_a_rewrite_with_no_denial_stands_and_two_denials_each_need_their_own() -> None:
@@ -157,7 +154,7 @@ def test_a_rewrite_with_no_denial_stands_and_two_denials_each_need_their_own() -
     assert findings == [
         (REWRITE_UNGROUNDED_CODE, _uncited_denial("and its result is not recorded."))
     ]
-    assert counts["dropped"] == 1
+    assert counts["dropped"] == 0 and counts["rewritten"] == 0
     # Each cited at once: it stands.
     both = (
         f"No write follows the `{CALLED}` call [ev_0109], and its result is not recorded [ev_0107]."
@@ -198,8 +195,8 @@ def test_a_held_sentence_answered_only_in_the_retry_stands_on_that_answer() -> N
         'keep it naming that fact, with "quote": words inside one of its rows that name what the '
         "sentence names, copied exactly; or rewrite it in your own words on the lines shown, "
         "citing an entry the fact cites, each denial in it followed at once by the entry it "
-        "rests on, one shown for it; or drop it; a drop, or a rewrite on a source that the checks "
-        "refuse a second time, leaves it out of the report"
+        "rests on, one shown for it; or drop it; only a drop leaves "
+        "it out of the report"
     ) in str(reporter.asked[0][-1].content)
 
 

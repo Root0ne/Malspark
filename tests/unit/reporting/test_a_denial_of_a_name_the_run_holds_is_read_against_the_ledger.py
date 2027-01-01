@@ -719,8 +719,8 @@ def test_a_closing_sentence_held_on_a_name_ends_as_the_round_is_told() -> None:
         "(an API's call lines, an export, a decoded text); a keep of it as written is refused, "
         "and the same words with a citation added are a keep; rewrite it in your own words on "
         "the lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it; a drop, or a rewrite on a source that the "
-        f'checks refuse a second time, leaves it out of the report: "{_UNKNOWN}" ({fact.id})'
+        f"stays unknown, {_DENIAL}, or drop it; only a drop leaves "
+        f'it out of the report: "{_UNKNOWN}" ({fact.id})'
     ) in prompt_text(passages)
     ends = f"{_NAME_ENDS} {_LEFT_ON_A_SOURCE}"
     # A keep in any form, and the same words with a citation added, are refused, each
@@ -865,10 +865,7 @@ _FAILED_ENDS = f"ewrite it citing ev_0107 and saying what it answered, {_DENIAL}
 # What every refusal of an answer for a held sentence ends with, in a closing passage and in
 # the body alike: of one the ledger says otherwise of, and of one it only holds lines on.
 _LEFT_OUT = "If no answer for it passes the checks, it is left out of the report."
-_LEFT_ON_A_SOURCE = (
-    "A drop, or a rewrite on a source that the checks refuse a second time, leaves it out of the "
-    "report."
-)
+_LEFT_ON_A_SOURCE = "Only a drop leaves it out of the report."
 
 
 def _left_end(path: str) -> str:
@@ -1293,8 +1290,8 @@ def test_every_answer_to_a_held_sentence_draws_what_the_round_is_told(
             "shows (an API's call lines, an export, a decoded text); keep it naming that fact, "
             'with "quote": words inside one of its rows that name what the sentence names, '
             "copied exactly; or rewrite it in your own words on the lines shown, citing an entry "
-            f"the fact cites, {_DENIAL}; or drop it; a drop, or a rewrite on a source that the "
-            f'checks refuse a second time, leaves it out of the report: "{_UNKNOWN}" (ledger.1)',
+            f"the fact cites, {_DENIAL}; or drop it; only a drop leaves "
+            f'it out of the report: "{_UNKNOWN}" (ledger.1)',
         ),
         (
             "held to one redone call",
