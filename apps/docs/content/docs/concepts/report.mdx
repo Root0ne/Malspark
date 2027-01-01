@@ -243,16 +243,6 @@ put to that analyst: how many items a claim or an entry closed, and the ones clo
 part, declined, with the reason, or left open. The report itself does not mention it,
 and a run in which nothing was open has no such appendix.
 
-The JSON document has a place for a section on lateral movement and one on impact
-(`technical_analysis.lateral_movement` and `.impact`). Each is printed in the
-functionality section where it has a text, and is absent otherwise; the pipeline does
-not write them yet. `subject_sections` holds what stands behind each text: its steps,
-each with where it takes effect (this machine or another one) and whether a run or only
-the code shows it, what the writer left open, the functions and entries it was shown,
-those there was no room for, and how many were not offered. What was left open is the
-bundle's last appendix, "What the writers of these sections left open"; the report does
-not state it.
-
 ## Formats
 
 The same report is served as Markdown, HTML, PDF, the full JSON document,

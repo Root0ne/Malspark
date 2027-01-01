@@ -2679,12 +2679,15 @@ def _composer(run: _Run, built: _Built) -> dict[str, Any]:
             payload = {key: value}
         prose = c._PROSE_FIELDS.get(schema, ())
         with v.answer_of(schema):
+            capability = v.section_capability_violations(payload, grounding)
+            if owned:
+                # It states its capability from the code, with or without a claim.
+                capability = [f for f in capability if f.code != v.UNGROUNDED_CAPABILITY_CODE]
             found = [
                 *v.schema_violations(
                     schema, payload, code="composer.schema", answer=json.dumps(payload)
                 ),
-                # An owned section states its capability from the code, with or without a claim.
-                *([] if owned else v.section_capability_violations(payload, grounding)),
+                *capability,
                 *v.citation_violations(payload, citable, prose=prose, items=items, records=True),
                 *v.wrong_entry_citations(payload, entries, prose=prose),
                 *v.echoed_argument_citations(payload, entries, prose=prose),

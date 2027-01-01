@@ -183,6 +183,16 @@ def test_the_agreement_round_reads_them_as_section_5() -> None:
         assert after[name].write is not None
 
 
+@pytest.mark.parametrize("section", OWNED_SECTIONS)
+def test_a_sentence_left_out_of_one_is_counted_in_section_5(section: str) -> None:
+    row = {"code": "agreement.dropped", "message": "left out", "subject": section}
+    report = _with(rich_report())
+    report.run_summary = {"validation": {"unresolved": [row]}}
+    text = MarkdownRenderer(layout=ANALYST).render(report)
+    part = text.split("\n## 5. ", 1)[1].split("\n## 6. ", 1)[0]
+    assert "_1 sentence of this section was left out; the bundle prints each" in part
+
+
 def test_their_statements_are_numbered_and_what_is_open_is_none() -> None:
     places = {one.place: one.text for one in statements_of(_with(rich_report()))}
     assert places["lateral_movement"] == SPREADS

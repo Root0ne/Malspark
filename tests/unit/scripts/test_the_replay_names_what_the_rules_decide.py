@@ -31,6 +31,7 @@ import socket
 import sys
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -124,6 +125,29 @@ def test_an_owned_section_is_read_where_it_is_written_and_missed_nowhere(
     # Its citation is checked; no claim has to name what it states from the code.
     assert read["codes"] == {"report.citation_not_evidence": 1}
     assert after["sections"] == before["sections"]
+
+
+def test_an_owned_section_is_asked_about_a_technique_only_a_rule_matched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _written(report: dict[str, Any]) -> None:
+        report["technical_analysis"]["impact"] = {
+            "title": "Impact",
+            "body": "The sample uses Remote Services to reach every host.",
+            "evidence_refs": [],
+        }
+
+    grounding = validation.CapabilityGrounding.from_report
+    rule = ("T1021", "Remote Services", "one matched string")
+    monkeypatch.setattr(
+        validation.CapabilityGrounding,
+        "from_report",
+        lambda *a, **k: replace(grounding(*a, **k), rule_only=(rule,)),
+    )
+    after = replay_run(read_run(_copy_run(tmp_path, report_json=_written)))["composer"]
+    codes = after["sections"]["impact"]["codes"]
+    assert codes[validation.RULE_MATCH_AS_ACTION_CODE] == 1
+    assert validation.UNGROUNDED_CAPABILITY_CODE not in codes
 
 
 def test_the_tiny_run_replays_to_its_expected_codes(record: dict[str, Any]) -> None:

@@ -68,7 +68,7 @@ if TYPE_CHECKING:
 FORMAT = "malspark-evidence-bundle/1"
 NOTES_TITLE = "Notes cited by the analyst report"
 LOOKS_TITLE = "What an analyst's answer left open"
-SUBJECTS_OPEN_TITLE = "What the writers of these sections left open"
+SUBJECTS_OPEN_TITLE = "What the writers of lateral movement and impact left open"
 
 # The analyst report's sections, by the key a note records, as its headings
 # name them.
