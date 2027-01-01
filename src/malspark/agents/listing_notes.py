@@ -60,11 +60,14 @@ from malspark.agents.number_texts import NumberText, number_texts
 from malspark.analysis.call_subject import argument_words, surely_of_the_sample
 from malspark.analysis.handed_calls import (
     MADE_SAID,
-    VALUES,
     CallWords,
+    Numbers,
     by_callee,
     callee_said,
+    own_characters,
     texts_handed,
+    values_headed,
+    whole_numbers,
 )
 from malspark.analysis.program_map import (
     INDEX_KIND,
@@ -359,22 +362,30 @@ def _words(listing: str) -> Iterator[str]:
                 yield said
 
 
-def _quoted(text: str, length: int | None = None, most: int = MAX_TEXT_CHARS) -> str:
+def _quoted(
+    text: str,
+    length: int | None = None,
+    most: int = MAX_TEXT_CHARS,
+    numbers: Numbers = (),
+) -> str:
     """A text of the sample, quoted, escaped and bounded, with its length where it is cut.
 
     ``length`` is its size in bytes where the index states one: the index may hold less of it.
-    ``most`` is how many characters of it are quoted.
+    ``most`` is how many characters of it are quoted. The ``numbers`` of values that stand in
+    it are none of its characters, and none is cut in two.
     """
-    head = text[:most]
+    head = text[: whole_numbers(most, numbers)]
     said = sample_text(head)
     while len(said) > most + 2:
-        head = head[: min(len(head) - 1, len(head) * most // len(said))]
+        size = min(len(head) - 1, len(head) * most // len(said))
+        head = head[: whole_numbers(size, numbers)]
         said = sample_text(head)
     if length is not None and length > len(text.encode("utf-8", "surrogatepass")):
         return f"{said} (the first {len(head)} characters of its {length} bytes)"
     if len(head) == len(text):
         return said
-    return f"{said} (the first {len(head)} of its {len(text)} characters)"
+    first, size = (own_characters(len(one), numbers) for one in (head, text))
+    return f"{said} (the first {first} of its {size} characters)"
 
 
 def _counted(count: int, one: str, many: str) -> str:
@@ -399,6 +410,8 @@ class _Fact:
 
 # How many values of one call a copy of its line may say behind it.
 _VALUES_BEHIND = 20
+# How far the values beyond those are counted.
+_VALUES_COUNTED = 200
 # What a conversation was told where it was told what the numbers in such a call are.
 _MARKS = ("marks", "")
 # The parts of a note in its order: what each is headed with, and what one and several of it
@@ -525,15 +538,26 @@ def _text_words(at: int, text: ProgramText, quotes: bool = True, most: int = MAX
 
 
 def lists_told(held: ProgramMap) -> Iterator[str]:
-    """Each call that is handed texts, as a note says it beside a listing and the pack says it in
-    its function's line, behind what it goes to, and where its values come from behind it."""
+    """Each call that is handed texts, for who reads a quoted one again (``extractors.told_rows``):
+    a line with its function, what it goes to and the call, as a note says it beside a listing and
+    the pack in its function's line; then the head of its values and a line for each, twice where
+    its maker's texts are said with it, and how many are left out."""
     for function, lists in held.lists_of.items():
         words = CallWords.of(held, function)
         for one in lists:
             name = one.name or ("" if one.through else _callee_name(one.callee, held))
             to = callee_said(one, name, lambda n: _function_words(n, False))
-            values = words.values(words.numbers([one], most=_VALUES_BEHIND))
-            yield f"{to}: {words.said(one)}" + (f"; {values}" if values else "")
+            lines = [f"The calls of {hex(function)}: {to}: {words.said(one)}"]
+            if numbers := words.numbers([one], most=_VALUES_BEHIND):
+                bare = words.lines(numbers, texts=False)
+                whole = [line for n in numbers for line in words.lines([n])]
+                lines += [values_headed(function), *dict.fromkeys([*bare, *whole])]
+                found = len(words.numbers([one], most=_VALUES_COUNTED))
+                if more := found - len(numbers):
+                    least = "at least " if found >= _VALUES_COUNTED else ""
+                    said = _counted(more, "more value", "more values")
+                    lines.append(f"{least}{said} not said here")
+            yield "\n".join(lines)
 
 
 def _opening(text: str) -> str:
@@ -863,9 +887,9 @@ def _calls_written(
     known: Collection[tuple[str, int | str]] = (),
 ) -> tuple[str, list[_Fact], list[_Fact]]:
     """The calls that are handed texts in at most ``room`` characters, those one callee gets
-    together, each function's behind where its values come from; the facts it spells out, those
-    values too, and the calls it leaves out. What the conversation has of ``known`` values is
-    not said again.
+    together, each function's behind where its values come from, one value and one call a line;
+    the facts it spells out, those values too, and the calls it leaves out. What the conversation
+    has of ``known`` values is not said again but pointed to.
 
     The calls of one function have :data:`MAX_LISTS_CHARS` of it, their values with them. Where
     they do not fit whole their long texts are cut; what still does not fit is left out from the
@@ -883,39 +907,57 @@ def _calls_written(
         before = {at for of, at in known if of == part and isinstance(at, int)}
         # What is said of a callee is at most this, and it stands once.
         callees = {(f.call.callee, f.call.name, f.call.through) for f in of_one if f.call}
-        share = min(room, MAX_LISTS_CHARS) - sum(
+        heads = f"{values_headed(function)}\n{_calls_headed(function)}\n"
+        share = min(room, MAX_LISTS_CHARS) - len(heads) - 1
+        share -= sum(
             40 + len(_function_words(name or _callee_name(at, held), False))
             for at, name, _through in callees
         )
+        share -= len(_said_above(words.told_before(_calls_of(of_one), before), function))
         for quoted in (_whole, _cut):
             said = {c.call: f"{where(c.call)} {words.words(c, quoted)}" for c in _calls_of(of_one)}
-            values = words.values(words.numbers(_calls_of(of_one), told=before), quoted)
-            if sum(map(len, said.values())) + 2 * len(said) + len(values) <= share:
+            values = words.lines(words.numbers(_calls_of(of_one), told=before), quoted, told=before)
+            lines = [*said.values(), *values]
+            if sum(map(len, lines)) + len(lines) <= share:
                 break
         spent, shown, named = 0, 0, set(before)
         for fact in of_one:
             more = words.numbers(_calls_of([fact]), told=named)
-            size = len(said[fact.address]) + 2 + len(words.values(more, quoted)) + 2 * bool(more)
+            lines = [said[fact.address], *words.lines(more, quoted, told=named)]
+            size = sum(map(len, lines)) + len(lines)
             if spent + size > share:
                 break
             spent += size
             shown += 1
             named.update(more)
         left += of_one[shown:]
-        room -= spent
         calls = _calls_of(of_one[:shown])
+        if not calls:
+            continue
+        pointed = _said_above(words.told_before(calls, before), function)
+        room -= spent + len(pointed) + len(heads)
         told += of_one[:shown]
         told += [_Fact(part, n, str) for n in sorted(named - before)]
-        if values := words.values(sorted(named), quoted, told=before):
-            groups.append(f" {VALUES.capitalize()} in {hex(function)}: {values}.")
+        values = words.lines(sorted(named), quoted, told=before)
+        if values or pointed:
+            groups += [values_headed(function), *([pointed] if pointed else []), *values]
+        groups.append(_calls_headed(function))
         for of_callee in by_callee(calls):
             first = of_callee[0]
             name = first.name or ("" if first.through else _callee_name(first.callee, held))
             to = callee_said(first, name, lambda n: _function_words(n, False))
-            groups.append(
-                f" {to[0].upper()}{to[1:]}: {'; '.join(said[c.call] for c in of_callee)}."
-            )
-    return f" {_CALLS}.{''.join(groups)}" if groups else "", told, left
+            groups += [f"{to[0].upper()}{to[1:]}:", *(said[c.call] for c in of_callee)]
+    return "\n".join([f" {_CALLS}.", *groups, ""]) if groups else "", told, left
+
+
+def _calls_headed(function: int) -> str:
+    return f"The calls of {hex(function)}:"
+
+
+def _said_above(numbers: Iterable[int], function: int) -> str:
+    """Of ``numbers`` that a note above says where they come from, or ``""`` for none."""
+    listed = ", ".join(f"{{{number}}}" for number in numbers)
+    return f"{listed}: said above for {hex(function)}" if listed else ""
 
 
 def _calls_of(facts: Iterable[_Fact]) -> list[HandedList]:
@@ -926,12 +968,12 @@ def _callee_name(callee: int | None, held: ProgramMap) -> str:
     return held.name_at(callee) if callee is not None else ""
 
 
-def _whole(text: str) -> str:
+def _whole(text: str, _numbers: Numbers = ()) -> str:
     return sample_text(text).replace("`", "\\x60")
 
 
-def _cut(text: str) -> str:
-    return _quoted(text).replace("`", "\\x60")
+def _cut(text: str, numbers: Numbers = ()) -> str:
+    return _quoted(text, numbers=numbers).replace("`", "\\x60")
 
 
 def _written(
@@ -970,7 +1012,7 @@ def _written(
         [fact for fact in facts if fact.part == "list"], where, held, lists, known
     )
     if _MARKS not in known and any(fact.call is None for fact in called):
-        calls += f" {MADE_SAID}."
+        calls += f"{MADE_SAID}."
     # What these calls go to is named there.
     callees = {
         (one.callee, _function_words(one.name or _callee_name(one.callee, held), False))
@@ -1021,8 +1063,8 @@ def _written(
             break
     if not said and not calls and not left:
         return "", told
-    note = head + calls
-    note += "".join(f" {_PARTS[p]}: {'; '.join(said[p])}." for p in _PARTS if p in said)
+    behind = "".join(f" {_PARTS[p]}: {'; '.join(said[p])}." for p in _PARTS if p in said)
+    note = head + calls + (behind.lstrip() if calls.endswith("\n") else behind)
     if left:
         room = _LEFT_OUT_ROOM - len(NOT_SHOWN) - len(SERVED_BY)
         # What those texts say stands in the calls, so their addresses are counted alone.

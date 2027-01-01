@@ -26,10 +26,13 @@ from malspark.analysis.handed_calls import (
     MADE_SAID,
     VALUES,
     CallWords,
+    Numbers,
     by_callee,
     callee_said,
     has_a_gap,
+    own_characters,
     texts_handed,
+    whole_numbers,
 )
 from malspark.analysis.program_map import (
     TEXTS_APART,
@@ -121,16 +124,30 @@ HEADS_SHOWN = 5
 _HEADS_SHARE = 8
 
 
-def bounded_text(value: Any, room: int) -> str:
-    """A text of the sample, quoted, its written form at most ``room`` characters, a cut said."""
+def bounded_text(value: Any, room: int, numbers: Numbers = ()) -> str:
+    """A text of the sample, quoted, its written form at most ``room`` characters, a cut said.
+    The ``numbers`` of values in it are none of its characters, and none is cut in two."""
     text = str(value or "")
-    kept = text[:room]
+    kept = text[: whole_numbers(room, numbers)]
     said = sample_text(kept)
     while (over := len(said) - 2 - room) > 0 and kept:
         # A character is written in ten at the most, so this never passes the room by far.
-        kept = kept[: len(kept) - max(1, over // 10)]
+        kept = kept[: whole_numbers(len(kept) - max(1, over // 10), numbers)]
         said = sample_text(kept)
-    return said if len(kept) == len(text) else f"{said} (cut: {len(text)} characters)"
+    size = own_characters(len(text), numbers)
+    return said if len(kept) == len(text) else f"{said} (cut: {size} characters)"
+
+
+@dataclass(frozen=True)
+class _SaidOfValues:
+    """How much a line says of the values in its calls: what their makers call and hold, and
+    whether only those that stand in a call are said, not what those were given."""
+
+    makers_texts: bool = True
+    in_calls_alone: bool = False
+
+
+_ALL_OF_VALUES = _SaidOfValues()
 
 
 @dataclass
@@ -161,6 +178,14 @@ class _Group:
         if more:
             said += f" and {more} more" if said else f"{more} {self.noun} not shown here"
         return f"{self.lead}{said}{self.tail}"
+
+
+# What the lines of the own functions say of those values, tried in turn until all of them fit.
+_TRIES = (
+    _ALL_OF_VALUES,
+    _SaidOfValues(makers_texts=False),
+    _SaidOfValues(makers_texts=False, in_calls_alone=True),
+)
 
 
 def _cited(stated: Iterable[Any], entry_id: str) -> str:
@@ -201,9 +226,9 @@ def _rule_groups(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str
     ]
 
 
-def _call_text(text: str, chars: int | None) -> str:
+def _call_text(text: str, numbers: Numbers, chars: int | None) -> str:
     """A text of a call, quoted, no longer than ``chars`` where given."""
-    said = sample_text(text) if chars is None else bounded_text(text, chars)
+    said = sample_text(text) if chars is None else bounded_text(text, chars, numbers)
     return said.replace("`", "\\x60")
 
 
@@ -224,19 +249,31 @@ def _call_groups(
             name = read.name_at(first.callee)
         noun = "call" if len(of_one) == 1 else "calls"
         lead = f"{len(of_one)} {noun} {callee_said(first, name, said)} handed texts: "
-        items = [words.said(one, lambda text: _call_text(text, chars)) for one in of_one]
+        items = [words.said(one, lambda text, of: _call_text(text, of, chars)) for one in of_one]
         out.append(_Group(lead, items, noun="calls", calls=of_one))
     return out
 
 
 def _value_groups(
-    groups: Iterable[_Group], words: CallWords, chars: int | None = None
+    groups: Iterable[_Group],
+    words: CallWords,
+    chars: int | None = None,
+    said_of: _SaidOfValues = _ALL_OF_VALUES,
 ) -> list[_Group]:
     """Where the values set at run time in the calls ``groups`` show come from, said once."""
     shown = [one for group in groups for one in group.calls[: group.shown]]
     numbers = words.numbers(shown, most=None if chars is None else ROW_VALUES)
-    said = words.values(numbers, lambda text: _call_text(text, chars))
-    if more := len(words.numbers(shown)) - len(numbers):
+    if said_of.in_calls_alone:
+        numbers = words.standing(shown)
+    said = words.values(
+        numbers, lambda text, of: _call_text(text, of, chars), texts=said_of.makers_texts
+    )
+    if said_of.in_calls_alone:
+        if left := sorted({*words.numbers(shown)} - {*numbers}):
+            listed = ", ".join(f"{{{number}}}" for number in left)
+            said += f"; {listed}: where {'it comes' if len(left) == 1 else 'they come'} from"
+            said += " is not said here"
+    elif more := len(words.numbers(shown)) - len(numbers):
         said += f" and {more} more not said here"
     return [_Group(f"{VALUES}: ", [said], shown=1)] if said else []
 
@@ -313,15 +350,16 @@ def _own_lines(
     room: int | None,
     read: ProgramMap,
 ) -> list[str]:
-    """The lines of the functions of the program's own: whole, else whole without the calls that
-    are handed texts and the callers' names, or each within its bound."""
+    """The lines of the functions of the program's own: whole, else with less said of where the
+    values in their calls come from, else without the calls that are handed texts and the
+    callers' names, or each within its bound."""
     most = OWN_LINE_CHARS * len(rows)
     if room is not None:
         most = min(most, room)
-    for with_calls in (True, False):
+    for said_of in (*_TRIES, None):
         left, whole = most, []
         for row, function in rows:
-            line = _whole_line(row, entry_id, labels, function, left, read, with_calls=with_calls)
+            line = _whole_line(row, entry_id, labels, function, left, read, said_of)
             if line is None:
                 break
             whole.append(line)
@@ -338,18 +376,18 @@ def _whole_line(
     function: ProgramFunction,
     room: int,
     read: ProgramMap,
-    *,
-    with_calls: bool,
+    said_of: _SaidOfValues | None,
 ) -> str | None:
     """The line with all the row states written out, or ``None`` where it does not fit ``room``.
 
-    Without ``with_calls`` its texts stand apart and the calls that take them are counted."""
+    ``said_of`` is how much it says of the values in its calls; without it the texts stand apart
+    and the calls that take them are counted."""
     # Nothing is written before its bare characters are known to fit: a file can hold a text
     # of any length, and a character is written in ten at the most.
     bare = sum(len(text) for _key, text, _cell in row_texts(row))
     if bare + sum(len(table.texts) for table in function.tables) > room:
         return None
-    calls = read.lists_of.get(function.address, ()) if with_calls else ()
+    calls = read.lists_of.get(function.address, ()) if said_of else ()
     if bare + sum(map(len, texts_handed(calls))) > room * _HANDED_AGAIN:
         return None
     words = CallWords(calls, read)
@@ -362,8 +400,9 @@ def _whole_line(
     ]
     for group in groups:
         group.shown = len(group.items)
-    closing = _closing(row, read) if with_calls else _closing_without_calls(row, function, read)
-    line = _joined(_where(row, function), [*_value_groups(groups, words), *groups], closing)
+    closing = _closing(row, read) if said_of else _closing_without_calls(row, function, read)
+    values = _value_groups(groups, words, said_of=said_of) if said_of else []
+    line = _joined(_where(row, function), [*values, *groups], closing)
     return line if len(line) < room else None
 
 

@@ -1,4 +1,4 @@
-"""How a call that is handed texts is written: as it is run, each value set at run time a number.
+"""How a call that is handed texts is written: as handed over, each value set at run time a number.
 
 The function index states which texts the code hands to a call (``program_map.HandedList``).
 The note beside a code listing, the index's lines in the pack, the commands told of the
@@ -10,8 +10,9 @@ here, so it reads the same everywhere::
 
 A text of one plain word stands as it is and any other in quotation marks. ``{1}`` is a value the
 file does not fix, at its place, and where it comes from is said once for the function
-(:meth:`CallWords.values`). A number is one value: the index numbers those a function hands on
-twice, and any other place has a number of its own, whatever stands there.
+(:meth:`CallWords.values`), the texts of what made it at the first value it made alone. A number
+is one value: the index numbers those a function hands on twice, and any other place has a number
+of its own, whatever stands there.
 
 Texts are joined with what stands beside them only where the value's maker is a routine the
 file's own function table names and its language documents to join its texts in order
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from malspark.analysis.program_map import FileText, HandedList, MadeFrom, ProgramMap
@@ -42,7 +43,10 @@ __all__ = [
     "by_callee",
     "callee_said",
     "has_a_gap",
+    "own_characters",
     "texts_handed",
+    "values_headed",
+    "whole_numbers",
 ]
 
 # What the values of a function are headed with, by which a line that holds one is known.
@@ -51,8 +55,9 @@ VALUES = "values set at run time"
 VALUE_RE = re.compile(r"\{(\d+)\}")
 # What a reader of such lines is told once of the numbers.
 MADE_SAID = (
-    "A {1} or {2} in a call is a value set at run time, at its place in the call as it is run; "
-    "before the calls of its function stands where it comes from, as far as the code shows it. "
+    "A {1} or {2} in a call is a value set at run time, at its place in the call as it is "
+    "handed over; before the calls of its function stands where it comes from, as far as the code "
+    "shows it. "
     "In one function the same number is the same value; two numbers may be equal or not. What "
     "was not read, a ? too, is one argument or more: it may be made, loaded, handed in or "
     "chosen among fixed texts while the program runs, or be fixed bytes that are no plain text; "
@@ -77,10 +82,13 @@ _UNREAD = "where it comes from was not read"
 _PLAIN_WORD = re.compile(r"[^\s\"'`<>\u2018-\u201f\u2026]+")
 
 _Item = str | MadeFrom | None
-_Quoted = Callable[[str], str]
+# Where the numbers of values stand in a text, each by its start and its end.
+Numbers = Sequence[tuple[int, int]]
+# Writes a text of a call in quotation marks, given where such numbers stand in it.
+_Quoted = Callable[[str, Numbers], str]
 
 
-def _quoted(text: str) -> str:
+def _quoted(text: str, _numbers: Numbers = ()) -> str:
     from malspark.tools.artefact_index import sample_text
 
     return sample_text(text).replace("`", "\\x60")
@@ -96,13 +104,14 @@ class _Word:
         """The word as the line holds it, in quotation marks where it needs them or ``always``."""
         if len(self.parts) == 1 and isinstance(self.parts[0], int):
             return f"{{{self.parts[0]}}}"
-        text, ours = "", set()
+        text, numbers = "", []
         for part in self.parts:
             if isinstance(part, int):
-                ours.add(len(text))
                 part = f"{{{part}}}"
+                numbers.append((len(text), len(text) + len(part)))
             text += part
-        said = quoted(text)
+        said = quoted(text, numbers)
+        ours = {start for start, _end in numbers}
         # The braces stand in the same order in both, a cut text only has fewer.
         own = [match.start() in ours for match in VALUE_RE.finditer(text)]
         if not all(own):
@@ -269,6 +278,11 @@ class CallWords:
         words = [word.parts if word else None for word in self._given[number - 1][:-1]]
         return [*words, None] if value.left_out else words
 
+    def standing(self, calls: Iterable[HandedList]) -> list[int]:
+        """The values that stand in ``calls`` themselves, in order."""
+        words = (word for one in calls for of in self._calls[one] for word in of)
+        return sorted({number for word in words for number in word.numbers})
+
     def numbers(
         self,
         calls: Iterable[HandedList],
@@ -295,22 +309,95 @@ class CallWords:
                 queue.extend(n for word in self._given[number - 1] if word for n in word.numbers)
         return sorted(found)
 
+    def told_before(self, calls: Iterable[HandedList], told: Collection[int]) -> list[int]:
+        """The values ``told`` that stand in ``calls`` or in what is said of the values that are
+        new in them."""
+        calls = list(calls)
+        met = set(self.standing(calls))
+        for number in self.numbers(calls, told=told):
+            met.update(n for word in self._given[number - 1] if word for n in word.numbers)
+        return sorted(met.intersection(told))
+
     def values(
-        self, numbers: Iterable[int], quoted: _Quoted = _quoted, *, told: Collection[int] = ()
+        self,
+        numbers: Iterable[int],
+        quoted: _Quoted = _quoted,
+        *,
+        told: Collection[int] = (),
+        texts: bool = True,
     ) -> str:
-        """Where each of ``numbers`` comes from, less those ``told``: those of which the same is
-        to be said together."""
+        """Where each of ``numbers`` comes from, less those ``told``, on one line: those of which
+        the same is to be said together. ``texts`` as for :meth:`lines`."""
+        alike: dict[str, list[int]] = {}
+        made = self._makers(told) if texts else None
+        for number in numbers:
+            if number in told:
+                continue
+            alike.setdefault(self._origin(number, quoted), []).append(number)
+        said = []
+        for origin, of in alike.items():
+            # What holds the texts is said with the first value of its maker.
+            origin = self._origin(of[0], quoted, made)
+            each = "each " if len(of) > 1 and origin != _UNREAD else ""
+            said.append(f"{_listed(of)}: {each}{origin}")
+        return "; ".join(said)
+
+    def lines(
+        self,
+        numbers: Iterable[int],
+        quoted: _Quoted = _quoted,
+        *,
+        told: Collection[int] = (),
+        texts: bool = True,
+    ) -> list[str]:
+        """The same with one value a line, those not read on one. The imports and ``texts`` of
+        what made a value stand with the first it made, and not where one ``told`` has them."""
+        made = self._makers(told) if texts else None
+        said: dict[int, str] = {}
+        unread: list[int] = []
+        for number in numbers:
+            if number in told:
+                continue
+            origin = self._origin(number, quoted, made)
+            if origin == _UNREAD:
+                unread.append(number)
+            said[unread[0] if origin == _UNREAD else number] = origin
+        return [
+            f"{_listed(unread) if origin == _UNREAD else _listed([number])}: {origin}"
+            for number, origin in said.items()
+        ]
+
+    def _makers(self, told: Collection[int]) -> set[str]:
+        values = (self._values[number - 1] for number in told)
+        return {value.by for value in values if value is not None and not value.chosen}
+
+    def brief(self, numbers: Iterable[int]) -> str:
+        """Where ``numbers`` come from in a few words each, which name no other value and hold no
+        text: the address and the name of what made one."""
         alike: dict[str, list[int]] = {}
         for number in numbers:
-            if number not in told:
-                alike.setdefault(self._origin(number, quoted), []).append(number)
+            value = self._values[number - 1]
+            if value is None:
+                said = _UNREAD
+            elif value.chosen:
+                said = f"one of {len(value.given) + value.left_out} by the path taken"
+            elif value.handed_in:
+                said = "an argument of this function"
+            elif value.read_from is not None:
+                said = "read from memory"
+            elif value.by:
+                said = f"what {self._maker(value.by, _quoted)} gives back"
+            else:
+                said = "what a call gives back" if value.given else _UNREAD
+            alike.setdefault(said, []).append(number)
         return "; ".join(
-            f"{', '.join(f'{{{n}}}' for n in of)}: "
-            f"{'each ' if len(of) > 1 and origin != _UNREAD else ''}{origin}"
-            for origin, of in alike.items()
+            f"{_listed(of)}: {'each ' if len(of) > 1 and said != _UNREAD else ''}{said}"
+            for said, of in alike.items()
         )
 
-    def _origin(self, number: int, quoted: _Quoted) -> str:
+    def _origin(self, number: int, quoted: _Quoted, made: set[str] | None = None) -> str:
+        """Where a value comes from; what its maker calls and holds only where ``made``, the
+        makers of which that is said, is given and has it not, which then has it too."""
         value, words = self._values[number - 1], self._given[number - 1]
         if value is None:
             return _UNREAD
@@ -325,17 +412,27 @@ class CallWords:
         given = [word.said(quoted, always=True) if word else "?" for word in words[:-1]]
         if not value.by and not given:
             return _UNREAD
-        said = f"what {self._maker(value.by, quoted)} gives back"
+        holds = self._holds(value.by, quoted) if made is not None and value.by not in made else ""
+        if made is not None:
+            made.add(value.by)
+        said = f"what {self._maker(value.by, quoted)}{holds} gives back"
         if any(words) or more:
             said += f", given {', '.join([*given, *more])}"
         return said
 
     def _maker(self, by: str, quoted: _Quoted) -> str:
-        """What made a value: its address and name, the imports it calls and texts it holds."""
+        """What made a value: its address and name."""
         at = _address(by)
         if at is None:
             return _named(by, quoted) if by else "a call the index does not name"
         name = self._read.name_at(at)
+        return by + (f" {_named(name, quoted)}" if name else "")
+
+    def _holds(self, by: str, quoted: _Quoted) -> str:
+        """The imports that what made a value calls and texts it holds, in brackets."""
+        at = _address(by)
+        if at is None:
+            return ""
         function = self._read.functions.get(at)
         texts = [t.text for t in (function.texts if function else ()) if len(t.text) in _TEXT_SIZES]
         holds = []
@@ -344,11 +441,29 @@ class CallWords:
         if texts := list(dict.fromkeys(texts))[:_TEXTS]:
             said = ", ".join(_Word((text,)).said(quoted, always=True) for text in texts)
             holds.append(f"holds the text{'s' if len(texts) > 1 else ''} {said}")
-        return (
-            by
-            + (f" {_named(name, quoted)}" if name else "")
-            + (f" ({'; '.join(holds)})" if holds else "")
-        )
+        return f" ({'; '.join(holds)})" if holds else ""
+
+
+def _listed(numbers: Iterable[int]) -> str:
+    return ", ".join(f"{{{number}}}" for number in numbers)
+
+
+def whole_numbers(size: int, numbers: Numbers) -> int:
+    """``size``, or less where a text cut there would hold a part of one of ``numbers``."""
+    return next((start for start, end in numbers if start < size < end), size)
+
+
+def own_characters(size: int, numbers: Numbers) -> int:
+    """How many of the first ``size`` characters of a text stand in none of ``numbers``."""
+    return size - sum(end - start for start, end in numbers if end <= size)
+
+
+def values_headed(function: int) -> str:
+    """What stands over the lines of a function's values in a note."""
+    return (
+        f"{VALUES.capitalize()} in {hex(function)}; each number is a value of its own, the same "
+        "wherever it stands:"
+    )
 
 
 def _address(by: str) -> int | None:

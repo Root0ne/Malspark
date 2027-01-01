@@ -35,6 +35,7 @@ import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any
 
+from malspark.analysis.handed_calls import VALUES
 from malspark.extractors.foreign_techniques import IN_THE_TREE, OUTSIDE_THE_TREE
 
 # An event is told from so many characters of it on: a shorter one stands in any text.
@@ -49,6 +50,10 @@ _OWN_WORDS_RE = re.compile(r"<[^<>]*>")
 # For how many values between two marks of something left out a row may have such words.
 _OWN_WORDS = 16
 _VALUE_RE = re.compile(r"\{\d+\}")
+# Where a row begins to say where values come from, and how the pack counts the calls it lists.
+_VALUES_TOLD_RE = re.compile(r"(?<![^\s,;(.\u2026])(?P<numbers>\{\d+\}(?:, \{\d+\})*): ")
+_CALLS_COUNTED_RE = re.compile(r"(?<!\S)\d+ calls? (?=(?:to|through) )")
+_HANDED_RE = re.compile(r" handed texts: ")
 _WORD_RE = re.compile(r"\w")
 # The mark of something left out.
 _LEFT_OUT_RE = re.compile(r"\.{3,}|\u2026")
@@ -340,18 +345,74 @@ def tells_a_line(row: str, lines: Iterable[str]) -> bool:
     """Whether ``row`` names the call of one of ``lines`` by its address, the one before the line's
     backtick, and every part of the row its marks leave stands there whole and in order. Words
     of its own in angle brackets may stand for one value the line has by its number. Without
-    a text behind that address the row says nothing of what the call is given."""
+    a text behind that address the row says nothing of what the call is given.
+
+    Where the values of a call come from stands in lines of its own below it
+    (``listing_notes.lists_told``). A row may tell that of some of them, before the call or behind
+    it; each is read beside its value alone, so the words of a helper are none of the call's."""
     said = _plain(row)
-    parts = [part.strip(" ,;") for part in _LEFT_OUT_RE.split(said)]
-    parts = [part for part in parts if part]
+    parts = _parts_of(said)
     if sum(map(len, parts)) < LEAST_TOLD_CHARS:
         return False
     for line in lines:
         call = line.partition(" `")[0].rpartition(" ")[2]
-        given = _MARK_RE.sub("", said.rpartition(call)[2]) if call in said else ""
-        if _WORD_RE.search(given) and _in_order(parts, _plain(line)):
+        if call not in said:
+            continue
+        told, *values = map(_plain, line.split("\n"))
+        if _gives(said, call) and _in_order(parts, told):
+            return True
+        if values and _told_apart(said, call, told, values):
             return True
     return False
+
+
+def _parts_of(said: str) -> list[str]:
+    parts = (part.strip(" ,;") for part in _LEFT_OUT_RE.split(said))
+    return [part for part in parts if part]
+
+
+def _gives(said: str, call: str) -> bool:
+    """Whether a text stands behind the address of ``call``."""
+    return bool(_WORD_RE.search(_MARK_RE.sub("", said.rpartition(call)[2])))
+
+
+def _told_apart(row: str, call: str, told: str, values: list[str]) -> bool:
+    """Whether ``row`` tells the call ``told`` and, apart from it, where ``values`` of it come
+    from: their head first, then a line for each."""
+    row = _HANDED_RE.sub(": ", _CALLS_COUNTED_RE.sub("", row))
+    head = values[0]
+    # Where the line of the call may begin in the row: its function, what it goes to, itself.
+    to = told.partition(f" {call} ")[0]
+    function, _mark, callee = to.partition(": ")
+    begins = [one for one in (to, function, callee, call) if one]
+    marks = "|".join(re.escape(one) for one in (VALUES, *begins))
+    found = list(re.finditer(rf"{_VALUES_TOLD_RE.pattern}|(?<!\w)(?:{marks})(?!\w)", row))
+    places = [0, *(one.start() for one in found), len(row)]
+    of_call = [row[: places[1]]]
+    for one, end in zip(found, places[2:], strict=True):
+        part = row[one.start() : end].strip(" ,;.")
+        if one["numbers"]:
+            if not _value_told(one["numbers"], row[one.end() : end].strip(" ,;."), values):
+                return False
+        elif one[0] == VALUES:
+            # The pack's line has the function's address before it, a note has it in the head.
+            if part.rstrip(":") != VALUES and part != head:
+                return False
+        else:
+            of_call.append(part)
+    of_call = [part for one in of_call for part in _parts_of(one)]
+    given = " ".join(of_call)
+    return call in given and _gives(given, call) and _in_order(of_call, told)
+
+
+def _value_told(numbers: str, origin: str, values: Iterable[str]) -> bool:
+    """Whether each of ``numbers`` has a line of ``values`` that holds ``origin``."""
+    parts = _parts_of(origin.removeprefix("each ") if "," in numbers else origin)
+    for number in numbers.split(", "):
+        lines = [one for one in values if number in one.partition(": ")[0].split(", ")]
+        if not any(_in_order(parts, one.partition(": ")[2]) for one in lines):
+            return False
+    return bool(parts)
 
 
 def _in_order(parts: Iterable[str], line: str) -> bool:

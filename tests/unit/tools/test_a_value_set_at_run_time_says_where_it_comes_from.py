@@ -529,7 +529,7 @@ def test_the_arguments_past_the_registers_stand_on_the_stack(stated: bool) -> No
 
 
 class TestHowItReads:
-    """A call stands as it is run, and where each value comes from once before it."""
+    """A call stands as it is handed over, and where each value comes from once before it."""
 
     JOIN2, JOIN3, JOIN, SAME, FORMAT = (hex(0x2000 + 0x100 * n) for n in range(5))
     NAMES = {
@@ -665,7 +665,7 @@ class TestHowItReads:
         text = self._joined(self.JOIN2, "{5}{6} ", {"handed_in": "rax"})
         held = self._read([text])
         (one,) = held.lists
-        said = CallWords.of(held, 0x1000).words(one, lambda t: f'"{t[:4]}" (cut)')
+        said = CallWords.of(held, 0x1000).words(one, lambda t, _numbers: f'"{t[:4]}" (cut)')
         assert said == '`"\\x7b5}{" (cut)`'
 
     def test_a_value_joined_of_itself_over_and_over_stays_short(self) -> None:

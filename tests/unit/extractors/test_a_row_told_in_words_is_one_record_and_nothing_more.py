@@ -631,9 +631,12 @@ class TestACallOfTheIndex:
         host = {"made_by": "0x404000", "made_from": ["/node:", self.MADE[0]]}
         share = {"made_by": "0x404000", "made_from": ["run of ", self.MADE[1]]}
         cell = {"at": "0x401080", "entries": 4, "items": ["wmic", host, "call", share]}
+        cell["callee"] = "0x402000"
         row = {"function": "0x401000", "text_lists": [cell]}
+        text = {"text": "a helper's own text", "at": "0x405000"}
+        helper = {"function": "0x403000", "plain_strings": [text]}
         names = {"0x404000": "runtime.concatstring2"}
-        held = {"image_base": "0x400000", "rows": [row], "function_names": names}
+        held = {"image_base": "0x400000", "rows": [row, helper], "function_names": names}
         return _entry("function_index", held).model_copy(
             update={"facts": facts_record("static", "function_index")}
         )
@@ -647,6 +650,18 @@ class TestACallOfTheIndex:
             '0x401080 `wmic ... call "run of {2}"`',
             "0x401080 `wmic /node:... call`",
             "0x401080 `wmic /node:{1} ...` ... {1}: an argument of this function",
+            # The call and some of its values, in either order and in our own words for them.
+            '0x401080 `wmic /node:{1} call "run of {2}"`; {2}: what 0x403000 gives back',
+            '0x401080 `wmic /node:{1} call "run of {2}"`\n{1}: an argument of this function, as it '
+            "came in (rax)",
+            "{1}: an argument of this function, as it came in (rax); {2}: what 0x403000 gives "
+            'back; 1 call to 0x402000 handed texts: 0x401080 `wmic /node:{1} call "run of {2}"`',
+            'values set at run time: {2}: what 0x403000 (holds the text "a helper\'s own text") '
+            'gives back; 1 call to 0x402000 handed texts: 0x401080 `wmic /node:{1} call "run '
+            'of {2}"`',
+            "Values set at run time in 0x401000; each number is a value of its own, the same "
+            "wherever it stands:\n{2}: what 0x403000 gives back\nThe calls of 0x401000:\n"
+            'To 0x402000:\n0x401080 `wmic /node:{1} call "run of {2}"`',
         ],
     )
     def test_is_found_with_its_values_or_words_for_them(self, row: str) -> None:
@@ -662,6 +677,15 @@ class TestACallOfTheIndex:
             "0x401080 `wmic /node:<this machine><another> call`",
             "0x401080 `{1} ... {2}`",
             "0x401080 `<this machine> ... <the share>`",
+            # What a helper holds is none of the call's, and a value has its own origin alone.
+            '0x401080 `wmic ... "a helper\'s own text"`',
+            "0x401080 `... a helper's own text`",
+            "0x401080 `{1} ... {2}` ... {2}: what 0x403000 gives back",
+            '0x401080 `wmic /node:{1} call "run of {2}"`; {1}: what 0x403000 gives back',
+            '0x401080 `wmic /node:{1} call "run of {2}"`; {3}: what 0x403000 gives back',
+            "Values set at run time in 0x409000; each number is a value of its own, the same "
+            "wherever it stands: {2}: what 0x403000 gives back 0x401080 `wmic /node:{1} call`",
+            '{2}: what 0x403000 gives back; 0x401080 `wmic /node:{1} start "run of {2}"`',
         ],
     )
     def test_with_another_value_or_none_of_its_texts_is_not(self, row: str) -> None:
