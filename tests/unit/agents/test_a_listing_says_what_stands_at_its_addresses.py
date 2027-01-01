@@ -211,6 +211,7 @@ def test_a_listing_of_another_file_is_told_nothing() -> None:
         "\x01" * 5_000,
         "\U000e0041" * 3_000,
     ],
+    ids=["a forged line", "controls", "backslashes", "many controls", "many tags"],
 )
 def test_a_hostile_text_or_name_stays_one_quoted_bounded_value(hostile: str) -> None:
     index = _index(
