@@ -2,9 +2,9 @@
 
 Two kinds of statement say how far the analysis went and are no finding on the file: that it did
 not read something ("the callers were not read"), and that a question is open ("how the file was
-obtained is not recorded"). Once every check and rewrite is done, :func:`move_open_points` takes
-such a sentence out of the sections, or the clause at its end that says so, and keeps each on the
-report for the bundle's list.
+obtained is not recorded", "its role is not established"). Once every check and rewrite is done,
+:func:`move_open_points` takes such a sentence out of the sections, or the clause at its end that
+says so, and keeps each on the report for the bundle's list.
 
 Everything else stays, and in doubt a sentence does: a caveat on a finding or a value, a
 behaviour denied, whether something worked in a run, what a program or a text says
@@ -26,6 +26,7 @@ from malspark.reporting.absence_answers import (
     answers_nothing,
     depends_or_is_said,
     leaves_unsettled,
+    not_at_hand,
 )
 from malspark.reporting.models import MalwareReport, OpenPoint
 from malspark.reporting.sentence_ends import FACT_AFTER
@@ -65,7 +66,7 @@ _APART = re.compile(
 # statement stands before it (``STATING_VERB``): else the word joins two things of one clause ("A
 # and B were not read"). What "which" and "whose" say ends at the next comma.
 _JOINT = re.compile(
-    r";\s+(?:(?P<led>and|but|so)\s+)?|,?\s{1,4}(?P<word>but|so|although|though|while|whereas|because"
+    r";\s+(?:(?P<led>and\s+so|and|but|so)\s+)?|,?\s{1,4}(?P<word>but|(?:and\s+)?so|although|though|while|whereas|because"
     r"|since)\s+|,?\s{1,4}(?P<and>and)\s+|(?P<of>,\s+which|,?\s{1,4}whose)\s+|\s[—–]\s+"
     r"|(?P<colon>:)\s+",
     re.IGNORECASE,
@@ -93,6 +94,7 @@ _SUBORDINATE = re.compile(
     r"^\W*(?:although|though|while|whereas|because|since|if|when|where|whether|how|what|which)\b",
     re.IGNORECASE,
 )
+_ASKS = re.compile(r"\W*(?:whether|how|what|which|who|where|when|why)\b", re.IGNORECASE)
 # The bracket a text ends with.
 _LAST_BRACKET = re.compile(r"[\[(]([^\[\]()\n]*)[\])]\Z")
 _BRACKET_WITHIN = 400
@@ -184,20 +186,46 @@ def _may_state(clause: str) -> bool:
 
 # How many words before a colon are a label of what follows ("Provenance: ...").
 _LABEL_WORDS = 2
-# What gives a reason or draws a conclusion is bound to the finding beside it.
-_REASONS = ("because", "since", "so")
 
 
 def _open_clauses(parts: Sequence[_Part], clauses: Sequence[str]) -> list[bool]:
-    """Which clauses are open points, what follows from one ("so its role is not known") too."""
+    """Which clauses are open points, a conclusion that only leaves something open too ("so its
+    role is not known"). After an open point, so are its reason, that something was not at hand,
+    and what follows without a word of the analysis ("so no deletion is shown")."""
     out: list[bool] = []
     for part, clause in zip(parts, clauses, strict=True):
-        follows = bool(out) and out[-1] and part.word == "so"
+        # The relative word is the clause's subject.
+        said = f"which {clause}" if part.word.endswith("which") else clause
+        concludes = part.word.endswith("so")
+        follows = bool(out) and out[-1]
         out.append(
-            leaves_unsettled(clause)
-            or (follows and (answers_nothing(clause) or bool(_NOTHING_SHOWN.search(clause))))
+            leaves_unsettled(said)
+            or (concludes and answers_nothing(clause))
+            or (follows and part.word in ("because", "since") and not_at_hand(clause))
+            or (
+                follows
+                and (concludes or (part.word == "and" and clause[:3].lower() == "no "))
+                and _NOTHING_SHOWN.search(clause) is not None
+            )
         )
     return out
+
+
+def _ends_a_list(sound: str, word: str) -> bool:
+    """Whether the clause behind ``sound`` is the last of a list, which breaks off without it:
+    one opened by a colon, or clauses set apart by commas before an "and"."""
+    if word.endswith("so"):
+        return False
+    if ": " in sound:
+        return True
+    before, comma, last = sound.rpartition(",")
+    return (
+        word == "and"
+        and bool(comma)
+        and STATING_VERB.search(before) is not None
+        and STATING_VERB.search(last) is not None
+        and not _SUBORDINATE.match(last)
+    )
 
 
 def _sound_end(plain: str) -> int | None:
@@ -219,13 +247,13 @@ def _sound_end(plain: str) -> int | None:
     sound, joint = plain[: parts[left - 1].end], parts[left]
     if left == 1 and joint.word == ":" and len(sound.split()) <= _LABEL_WORDS:
         return 0
-    if joint.word in _REASONS or joint.word == ":" or _SUBORDINATE.match(sound):
+    # "How it came and where it was first seen is not recorded": one open point.
+    if left == 1 and _ASKS.match(sound) and _ASKS.match(clauses[1]):
+        return 0 if leaves_unsettled(f"{sound} is not known") else None
+    if joint.word == ":" or _SUBORDINATE.match(sound) or _ends_a_list(sound, joint.word):
         return None
     # "It skips rows whose content was not read": which rows, and no remark on them.
     if joint.word.strip() == "whose":
-        return None
-    # The last of a list of clauses; without it the list breaks off.
-    if ": " in sound or (joint.word == "and" and "," in sound):
         return None
     apart = ";" in plain[len(sound) : joint.begin]
     return None if depends_or_is_said(sound) and not apart else len(sound)
