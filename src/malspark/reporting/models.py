@@ -1916,12 +1916,16 @@ class HostIdentifier(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     # Code's too: the entry of the program's own code that holds the whole command
-    # creating the value (``reporting.own_commands``), and whether no record of a run
-    # names it. ``None``, and left out of the dump, anywhere else.
+    # creating the value (``reporting.own_commands``), whether no record of a run names
+    # it, and whether every such command creates it on a host it names. ``None``, and left
+    # out of the dump, anywhere else.
     created_in: SkipJsonSchema[list[str] | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
     in_no_run: SkipJsonSchema[bool | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    created_on_named_host: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -2672,6 +2676,9 @@ class FlaggedStatement(BaseModel):
     # writer is ever asked about (``validation.RECORDED_ONLY_CODES``), whose mark says
     # only what the platform found.
     asked: bool = True
+    # The one entry that holds the values its cited entries do not, where code found exactly
+    # one: the analyst report cites it beside the entries the sentence names.
+    right_entry: str = Field(default="", exclude_if=lambda value: not value)
     # A sentence the agreement round left out of the analyst report, a state of its own: the
     # places of that report it is left out of (``section_agreement.passages_of``), each that
     # prints the text in its writer's own words; empty for a sentence left standing. The

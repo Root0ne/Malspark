@@ -1,19 +1,14 @@
-"""A sentence the ledger's own lines hold never prints as it was refused.
+"""What a sentence the ledger's own lines hold ends as where its last answer is refused.
 
-The agreement question holds a sentence that denies something of a name the run
-holds, a limitations sentence naming a failed call a later call redid, and one
-saying such a call failed (T-600). Where the round's last answer for such a
-sentence was still refused, the sentence printed as it stood: a body sentence
-was never left out, and a closing one only on some refusals, the route by which
-a closing section said otherwise than the body. Now a held sentence whose last
-answer the checks refuse is left out, of the body as of a closing section, and
-recorded with the dropped code, what holds it and every code refusing the
-answer; the question and every refusal of an answer for it say so. Where the
-platform already leaves such a closing sentence out, that end stands with its own
-record, and a drop of a held body sentence is an answer. Every other refused
-answer ends as before. Every address, entry and name here is a neutral
-synthetic value.
-"""
+The agreement question holds a sentence that denies something of a name the run holds, a
+limitations sentence naming a failed call a later call redid, and one saying such a call failed
+(T-600). Where the round's last answer for one is refused, it is left out, of the body as of a
+closing section, where the ledger itself says otherwise of it, or where the model rewrote it on
+a source and the checks refused that again; it is recorded with the dropped code, what holds it
+and every code refusing the answer. A keep refused for its source or its quote alone leaves the
+sentence standing: that a source speaks of what it names states nothing otherwise. The question
+and every refusal of an answer for it say so. Every address, entry and name here is a neutral
+synthetic value."""
 
 from __future__ import annotations
 
@@ -47,7 +42,7 @@ from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_
 
 # A sentence of the same passage no gate holds, which stays where it stands.
 FIRST = "The gate reads a host mode [ev_0107]."
-_LEFT_OUT = "If no answer for it passes the checks, it is left out of the report."
+_LEFT_OUT = "Only a drop leaves it out of the report."
 # The limitations label once the paragraph is held to the failed calls, as a record cuts it.
 _HELD_LIMITATIONS = (
     "11. Limitations, the composed paragraph (each sentence saying a call failed or a reading "
@@ -66,55 +61,6 @@ def _left_out(label: str, why: str, sentence: str) -> str:
 # Each held sentence, the passage it stands in, its last answer, and the record of it
 # left out: the hold named, then every code refusing the answer.
 _REFUSED: dict[str, tuple[str, str, dict[str, Any], str]] = {
-    "closing on a name, a keep on a reason": (
-        "limitations",
-        _UNKNOWN,
-        _row(_UNKNOWN, "keep", [], reason="no source states it"),
-        # A closing keep on no source a check accepts is one the platform leaves out on its
-        # own: that end and its record stand.
-        _left_out(
-            "11. Limitations",
-            "kept on no source a check accepts: no source, because 'no source states it': "
-            "agreement.keep_unquoted",
-            _UNKNOWN,
-        ),
-    ),
-    "closing on a name, the same words cited": (
-        "limitations",
-        _UNKNOWN,
-        _row(_UNKNOWN, "rewrite", ["ledger.1"], rewrite=_UNKNOWN.rstrip(".") + " [ev_0109]."),
-        # So is a closing rewrite on a source that passed no check.
-        "The agreement question lists a sentence of 11. Limitations as saying otherwise than "
-        f"ledger.1, and no rewrite of it passed the checks: it is left out of the section: "
-        f"{_UNKNOWN!r}.",
-    ),
-    "body on a name, a keep on a reason": (
-        "introduction",
-        _UNKNOWN,
-        _row(_UNKNOWN, "keep", [], reason="no source states it"),
-        _left_out(
-            "12.3 Background",
-            "its last answer, a keep, was refused; held on what ledger.1 holds lines on: "
-            "agreement.keep_unquoted",
-            _UNKNOWN,
-        ),
-    ),
-    "body on a name, a rewrite on no source of it": (
-        "introduction",
-        _UNKNOWN,
-        _row(
-            _UNKNOWN,
-            "rewrite",
-            ["failed.1"],
-            rewrite=f"Routine 0x5a10 calls `{CALLED}`, whose result is unset.",
-        ),
-        _left_out(
-            "12.3 Background",
-            "no rewrite of it passed the checks; held on what ledger.1 holds lines on: "
-            "agreement.unknown_source, agreement.rewrite_ungrounded",
-            _UNKNOWN,
-        ),
-    ),
     "body on a name, a drop": (
         "introduction",
         _UNKNOWN,
@@ -211,6 +157,37 @@ def test_a_held_sentence_whose_last_answer_is_refused_is_left_out(case: str) -> 
     assert [(v.code, v.subject, v.message) for v in found] == [(DROPPED_CODE, pid, record)]
 
 
+@pytest.mark.parametrize("pid", ["introduction", "limitations"])
+@pytest.mark.parametrize(
+    "row",
+    [
+        _row(_UNKNOWN, "keep", [], reason="no source states it"),
+        _row(
+            _UNKNOWN,
+            "rewrite",
+            ["failed.1"],
+            rewrite=f"Routine 0x5a10 calls `{CALLED}`, whose result is unset.",
+        ),
+        _row(_UNKNOWN, "rewrite", ["ledger.1"], rewrite=_UNKNOWN.rstrip(".") + " [ev_0109]."),
+    ],
+    ids=["a keep on a reason", "a rewrite on no source of it", "the same words cited"],
+)
+def test_a_sentence_no_source_says_otherwise_of_stands(pid: str, row: dict[str, Any]) -> None:
+    report = _held_in(pid, _UNKNOWN)
+    ledger = _ledger()
+    counts, found = apply_rows(
+        {"sentences": [{**row, "passage": pid}]},
+        passages_of(report, entries=ledger),
+        citable=[str(e.id) for e in ledger],
+        entries=EntryTexts.from_ledger(ledger),
+    )
+    ta = report.technical_analysis
+    assert ta is not None and ta.analyst_limitations is not None
+    body = report.intro_background if pid == "introduction" else ta.analyst_limitations.body
+    assert body == f"{FIRST} {_UNKNOWN}"
+    assert counts["dropped"] == 0 and DROPPED_CODE not in [v.code for v in found]
+
+
 def test_every_refusal_of_a_held_sentence_says_it_is_left_out() -> None:
     report = _held_in("introduction", _UNKNOWN)
     ledger = _ledger()
@@ -247,11 +224,11 @@ def test_the_printed_report_leaves_the_sentence_out_and_lists_its_record() -> No
     report = _held_in("introduction", _UNKNOWN)
     # A key finding whose only sentence is held: the item it stood in goes with it.
     report.key_findings = [KeyFinding(text=_UNKNOWN), KeyFinding(text=FIRST)]
-    keep = {"sentences": [_row(_UNKNOWN, "keep", [], reason="no source states it")]}
+    drop = {"sentences": [_row(_UNKNOWN, "drop", [], reason="said above")]}
     rows = {
         "sentences": [
-            {**keep["sentences"][0], "passage": "introduction"},
-            {**keep["sentences"][0], "passage": "key_findings.1"},
+            {**drop["sentences"][0], "passage": "introduction"},
+            {**drop["sentences"][0], "passage": "key_findings.1"},
         ]
     }
     done = _ask(report, _Reporter(rows, rows))

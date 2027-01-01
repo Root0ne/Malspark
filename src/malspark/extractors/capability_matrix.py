@@ -61,6 +61,7 @@ from malspark.extractors.act_rows import (
     ReadCode,
     RowCheck,
     refusal_finding,
+    row_not_found,
 )
 from malspark.pipeline.evidence_summary import asserting_entries
 from malspark.reporting.export_gate import TECHNIQUE_WITHOUT_A_SOURCE, names_nothing
@@ -1635,7 +1636,8 @@ class TechniqueQuestion:
     ``""`` otherwise. ``offered`` is the code read on the routines its claims
     and cited entries name that none of them cites
     (``extractors.act_rows.ReadCode``), when the question was built with the
-    ledger.
+    ledger. ``own_commands`` is the whole commands of the program's own code its claims
+    speak of (``reporting.own_command_words.claimed_commands``).
     """
 
     technique_id: str
@@ -1647,6 +1649,7 @@ class TechniqueQuestion:
     claim_entries: dict[str, list[str]] = field(default_factory=dict)
     foreign: str = ""
     offered: list[OfferedEntry] = field(default_factory=list)
+    own_commands: list[str] = field(default_factory=list)
 
 
 def technique_review(stix_output: dict[str, Any] | None) -> TechniqueReview | None:
@@ -2229,10 +2232,12 @@ class _NamedRows:
         """What the check adds to one keep or map: nothing, a finding, another entry, or a refusal.
 
         A row not found in the entry named is looked for in the others the judge was shown for
-        the technique, and the one it stands in is cited in that entry's place. A map on a row
-        of code that is found nowhere is refused: no analyst's claim stands behind it. It stands
-        with the remark where the entry holds its lines and none of them says which one is meant,
-        and beside a record of the run, since a record told in words may be there.
+        the technique, and the one it stands in is cited in that entry's place. Found nowhere,
+        a keep stands with the remark, for an analyst claimed it with entries of its own; a map
+        on a row of code or beside signatures is refused, since no claim stands behind it. It
+        stands with the remark where the entry holds its lines and none of them says which one
+        is meant, and beside any other record of the run, since a record told in words may be
+        there.
         """
         given = decision.evidence_id.strip().lower()
         checked = self._rows.check(given, decision.row)
@@ -2258,8 +2263,9 @@ class _NamedRows:
             and self._rows.is_code(given)
             and not self._rows.holds_every_line(given, decision.row)
         )
-        if decision.decision == "map" and missing:
-            checked = RowCheck(f"the row it quoted is not in {given}", False)
+        falls = not checked.refused and (missing or self._rows.refuses_a_map(given, checked))
+        if decision.decision == "map" and falls:
+            checked = RowCheck(row_not_found(given), False)
         if checked.refused:
             found = refusal_finding(checked)
             return {"declined_by_check": found.code, "check_finding": found.message}
@@ -2333,7 +2339,8 @@ def settle_mapped_techniques(
     check). Where the question asked for the row that shows the technique
     (``TechniqueReview.rows_asked``), the row the map names is checked too
     (``extractors.act_rows``; ``texts`` are the answers as the judge was shown
-    them), and a line of code found in no entry of its ``questions`` declines the map.
+    them), and a line of code, or a row beside signatures, found in no entry of its
+    ``questions`` declines the map.
     Then, by the family rule, a mapped parent technique one of whose
     sub-techniques the report publishes is declined
     (``validation.parent_beside_sub_technique_violation``): the published set

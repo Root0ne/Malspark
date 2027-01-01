@@ -84,7 +84,8 @@ class TestARowThatStands:
 
         assert row_stands(_signatures(), json.dumps(copied)) == ""
         copied["process"]["id"] = "13"
-        assert row_stands(_signatures(), json.dumps(copied)).endswith("is not in ev_0001")
+        other = ActRows([_signatures()]).check("ev_0001", json.dumps(copied))
+        assert other == RowCheck("", False, ROW_NOT_FOUND)
 
     def test_code_of_a_tool_nobody_declared(self) -> None:
         assert row_stands(_entry("lift_routine", CODE), "FUN_00402000(hFile);") == ""
@@ -207,11 +208,12 @@ class TestARowNotFoundAsQuoted:
 
         assert checked == RowCheck("", False, ROW_NOT_FOUND)
 
-    def test_does_not_stand_for_a_signature(self) -> None:
-        assert (
-            row_stands(_signatures(), "command wmic shadowcopy delete")
-            == "the row it quoted is not in ev_0001"
-        )
+    def test_stands_beside_signatures_and_says_so(self) -> None:
+        rows = ActRows([_signatures()])
+
+        checked = rows.check("ev_0001", "command wmic shadowcopy delete")
+        assert checked == RowCheck("", False, ROW_NOT_FOUND)
+        assert rows.refuses_a_map("ev_0001", checked)
 
     def test_a_piece_too_short_to_place_is_not_found(self) -> None:
         assert not ActRows([_entry("decompile_function", CODE)]).check("ev_0001", "0);").found

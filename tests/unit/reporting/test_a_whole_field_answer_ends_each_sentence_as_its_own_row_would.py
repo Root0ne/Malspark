@@ -118,7 +118,7 @@ def test_a_whole_field_answer_ends_as_its_sentences_answered_apart(case: str, an
     assert whole[3] == apart[3]
 
 
-def test_a_closing_keep_refused_for_one_sentence_keeps_the_other() -> None:
+def test_a_closing_keep_refused_for_one_sentence_keeps_both() -> None:
     report = _closing()
     ledger = _ledger()
     row = {"passage": "limitations", "sentence": f"{FIRST} {_UNKNOWN}", **ANSWERS["keep"]}
@@ -130,7 +130,7 @@ def test_a_closing_keep_refused_for_one_sentence_keeps_the_other() -> None:
     )
     assert report.technical_analysis is not None
     limitations = report.technical_analysis.analyst_limitations
-    assert limitations is not None and limitations.body == FIRST
+    assert limitations is not None and limitations.body == f"{FIRST} {_UNKNOWN}"
 
 
 def test_a_whole_field_row_a_retry_leaves_unanswered_stays_as_its_sentences_would() -> None:
@@ -145,15 +145,17 @@ def test_a_whole_field_row_a_retry_leaves_unanswered_stays_as_its_sentences_woul
         report = _report(FIRST, background=text)
         rows = [{"passage": "introduction", "sentence": s, **ANSWERS["keep"]} for s in sentences]
         done = _ask(report, _Reporter({"sentences": rows}, {"sentences": []}))
-        records = [r["message"] for r in done.tally.unresolved if r["code"] == "agreement.dropped"]
+        records = [
+            r["message"] for r in done.tally.unresolved if r["code"] == "agreement.keep_unquoted"
+        ]
         return report.intro_background, records
 
     # The retry answers nothing: the first answer's row for the held sentence is its last,
-    # whole or apart, and the sentence is left out as refused, not as never answered.
+    # whole or apart, and the sentence stands with the refusal recorded.
     whole, apart = ended([text]), ended([BODY, _UNKNOWN])
     assert whole == apart
-    assert whole[0] == BODY
-    assert "its last answer, a keep, was refused" in whole[1][0]
+    assert whole[0] == text
+    assert whole[1]
 
 
 def test_a_retry_answering_one_sentence_keeps_the_whole_field_row_for_the_others() -> None:
@@ -171,12 +173,14 @@ def test_a_retry_answering_one_sentence_keeps_the_whole_field_row_for_the_others
         report = _report(FIRST, background=text)
         retry = {"sentences": [row(BODY)]}
         done = _ask(report, _Reporter({"sentences": [row(s) for s in first]}, retry))
-        records = [r["message"] for r in done.tally.unresolved if r["code"] == "agreement.dropped"]
+        records = [
+            r["message"] for r in done.tally.unresolved if r["code"] == "agreement.keep_unquoted"
+        ]
         return report.intro_background, records
 
     whole, apart = ended([text]), ended([BODY, _UNKNOWN])
     assert whole == apart
-    assert "its last answer, a keep, was refused" in whole[1][0]
+    assert whole[1]
 
 
 def test_a_whole_field_retry_answers_every_sentence_its_first_rows_answered() -> None:

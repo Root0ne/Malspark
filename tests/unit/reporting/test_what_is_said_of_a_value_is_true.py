@@ -233,7 +233,8 @@ class TestAValueNamedWithoutItsKey:
         for report in (alone, beside):
             assert GUEST not in json.dumps(build_misp_attributes(report, owner="x"))
         cloud = _marked(f"HKU\\S-1-12-1-1-2-3-4\\{RUN}\\{VALUE}")
-        assert self._one(_report(STATED, entry=NAMED, **_wrote(marks=(cloud,)))) == VALUE
+        clouded = _report(STATED, entry=NAMED, **_wrote(marks=(cloud,)))
+        assert self._one(clouded) == f"HKEY_CURRENT_USER\\{RUN}\\{VALUE}"
 
     def test_an_entry_s_folded_text_leaves_the_name_as_stated(self) -> None:
         line = f"reg add HKLM\\{RUN} /v {VALUE} /d x"
@@ -271,14 +272,16 @@ class TestACreationInTheOwnCode:
         report = _report((kind, value, "not shown"), entry=entry)
         answer = _said(report)[value]
         assert answer.startswith(f"yes: stated by the analysis ({kind}), found whole in ev_0007; ")
+        # The service's command names the host it is for.
+        host = " on a host the command names" if kind == "service" else ""
         assert (
-            "the program's own code holds the whole command that creates it (ev_0007), "
+            f"the program's own code holds the whole command that creates it{host} (ev_0007), "
             "and no run showed it"
         ) in answer
         (row,) = [r for r in report.consolidated_iocs if r.value == value]
         assert publishes(row.published)
         printed = MarkdownRenderer(layout="analyst").render(report)
-        assert "holds the whole command that creates it, and no run showed it" in printed
+        assert f"holds the whole command that creates it{host}, and no run showed it" in printed
 
     def test_a_service_is_said_to_be_in_no_sigma_draft(self) -> None:
         entry = _index(_list("sc", MAKES_SERVICE), texts=(SERVICE,))

@@ -342,7 +342,7 @@ question and its keep, and the run diff compare values by one fingerprint
 (`dedupe.indicator_fingerprint`, which `ledger_projection.value_key` writes for
 lookups): a registry key is one key under every name of its hive, a URL one URL in any
 case of its scheme and host, and a path, a query, a user part or a mutex in another case
-another value. The hive of a signed-in user (`HKEY_USERS\S-1-5-21-...`) is that user's
+another value. The hive of a signed-in user (`HKEY_USERS\S-1-5-21-...`, `S-1-12-1-...`) is that user's
 `HKEY_CURRENT_USER`, and the same with `_Classes` its `Software\Classes`; the
 system's own accounts (`S-1-5-18`) and `.DEFAULT` stay as written. An
 exported registry pattern writes the hive in full (`HKEY_CURRENT_USER`), as the

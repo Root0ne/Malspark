@@ -2005,6 +2005,34 @@ def _indexes_by_rows(
     ]
 
 
+def _with_own_commands(
+    questions: Sequence[Any],
+    ledger: Sequence[Any] | None,
+    known: Mapping[str, QuestionEvidence],
+    known_texts: dict[str, str],
+) -> None:
+    """Put beside each question the whole commands of the program's own code its claims speak
+    of, and among the index's checked text those lines, so that a copy of one is found.
+    Never raises."""
+    from malspark.reporting.own_command_words import OwnCommandWords, claimed_commands
+
+    try:
+        words = OwnCommandWords(ledger or ())
+        for question in questions if words.commands else ():
+            question.own_commands = claimed_commands(
+                words, [text for _a, text, _i in question.mentions]
+            )
+        shown = dict.fromkeys(line for question in questions for line in question.own_commands)
+    except Exception as exc:  # noqa: BLE001 — a question without the commands is still asked
+        logger.warning("Judge technique question: commands not read (%s).", type(exc).__name__)
+        return
+    index = words.entry.lower()
+    if shown and index in known_texts:
+        stored = known_texts[index]
+        stored = stored if known[index].lowered else stored.lower()
+        known_texts[index] = "\n".join([stored, *(line.lower() for line in shown)])
+
+
 def _as_evidence(value: Any) -> QuestionEvidence:
     return value if isinstance(value, QuestionEvidence) else QuestionEvidence(str(value or ""))
 
@@ -2064,6 +2092,10 @@ def technique_question_text(
             lines.append(f"   - {agent}: {' '.join(str(text).split())} (evidence: {listed})")
             cited.extend(i.lower() for i in ids if i.lower() not in cited)
         lines.extend(f"   {line}" for line in offered_lines(question))
+        lines.extend(
+            f"   the program's own code holds this command: {command}"
+            for command in getattr(question, "own_commands", None) or ()
+        )
         offered_ids.extend(o.entry_id for o in getattr(question, "offered", None) or ())
         roots = str(getattr(question, "roots", "") or "")
         if roots:
@@ -3276,12 +3308,15 @@ def _without_doubted(
     reading: TechniqueReading, asked: Sequence[str], rows: ActRows
 ) -> TechniqueReading:
     """``reading`` with each doubted keep or map whose row does not stand told as not read."""
+
+    def falls(said: Any) -> bool:
+        checked = rows.check(said.evidence_id, said.row)
+        if said.decision == "map":
+            return rows.refuses_a_map(said.evidence_id, checked)
+        return said.decision == "keep" and bool(checked.refused)
+
     lost = {
-        d.technique_id
-        for d in reading.decisions
-        if d.technique_id in reading.doubted
-        and d.decision in ("keep", "map")
-        and rows.check(d.evidence_id, d.row).refused
+        d.technique_id for d in reading.decisions if d.technique_id in reading.doubted and falls(d)
     }
     return TechniqueReading(
         [d for d in reading.decisions if d.technique_id not in lost],
@@ -6932,6 +6967,7 @@ class JudgeAgent(BudgetMeter):
                 stored = known[held_as].text
                 stored = stored if known[held_as].lowered else stored.lower()
                 known_texts[held_as] = f"{stored}\n{checked_text}"
+        _with_own_commands(questions, ledger, known, known_texts)
         cap = self._output_cap().tokens or None
         # The checked techniques take no room from the others: the room is sized
         # without them, and they go in where it has some left (below).

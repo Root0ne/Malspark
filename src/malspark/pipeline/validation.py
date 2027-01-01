@@ -238,6 +238,9 @@ class Violation:
     # renderer to mark where they stand. Never shown to the producer and never
     # stored on the channel: the text they come from is.
     quoted: tuple[str, ...] = ()
+    # The one entry of the run that holds every value this row is about whole, where the
+    # cited entries hold none of them and no second entry does; "" where code cannot tell.
+    right_entry: str = ""
     # Whether the producer was shown this finding and asked to fix it. False
     # for one it never saw: raised first by the answer to its only retry, or
     # found where no turn was left to ask on. A row that says the producer
@@ -277,6 +280,11 @@ class Violation:
     # record keeps it on the row (``"stood"``), where the message holds a bounded copy.
     # Never shown to the producer and never stored on the channel.
     stood: str = ""
+    # What the producer was shown as speaking against the text in ``stood``, which stands
+    # though its answer was refused: the run record keeps it on the row (``"against"``), and
+    # the analyst report counts the rows that hold one. Never shown to the producer and never
+    # stored on the channel.
+    against: str = ""
     # What the question shows after the finding's words: the ledger's own text
     # the finding is about (a routine's code, the object that names an
     # address), so the producer can state what the entry shows. Only the
@@ -391,6 +399,7 @@ class ValidationTally:
                 **({"subject": v.subject} if v.subject else {}),
                 **({"statements": STATEMENT_SEPARATOR.join(v.statements)} if v.statements else {}),
                 **({"stood": v.stood} if v.stood else {}),
+                **({"against": v.against} if v.against else {}),
                 **({UNHELD_KEY: json.dumps(dict(v.unheld))} if v.unheld else {}),
             }
             for v in violations
@@ -7219,7 +7228,11 @@ def record_flagged_statements(
                     seen.add(key)
                     rows.append(
                         FlaggedStatement(
-                            sentence=sentence, code=violation.code, label=label, asked=put
+                            sentence=sentence,
+                            code=violation.code,
+                            label=label,
+                            asked=put,
+                            right_entry=violation.right_entry,
                         )
                     )
     except Exception as exc:  # noqa: BLE001 — a mark is never worth a report
@@ -12900,6 +12913,15 @@ def wrong_entry_citations(
                     for stated in places.values()
                 ),
                 values=tuple(values),
+                # A common word or a small number stands in some one entry by chance: only a
+                # value of some length, or with a shape of its own, names where it came from.
+                right_entry=holders[0]
+                if len(holders) == 1
+                and all(
+                    found[(holders[0], v)].whole and (len(v) >= QUOTE_FLOOR or literal_values(v))
+                    for v in values
+                )
+                else "",
                 about=_distinct_spans(spans.get(group, [])),
                 instructs=True,
             )

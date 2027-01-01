@@ -407,10 +407,10 @@ def test_a_body_sentence_denying_what_the_ledger_states_is_left_as_the_model_ans
     report = _report("The gate reads a host mode [ev_0107].", background=denied)
     done = _ask(report, _Reporter({"sentences": []}, {"sentences": []}))
     # Held and shown its fact; no row answered it in either turn: code writes nothing in its
-    # place and leaves it out, recorded (T-600).
-    assert report.intro_background == ""
+    # place, and it stands as written.
+    assert report.intro_background == denied
     assert QUALIFIED_CODE not in {r["code"] for r in done.tally.unresolved}
-    assert [r["code"] for r in done.tally.unresolved if r["code"] == DROPPED_CODE] == [DROPPED_CODE]
+    assert DROPPED_CODE not in {r["code"] for r in done.tally.unresolved}
 
 
 def test_a_rewrite_still_denying_the_ledger_s_fact_is_not_refused_for_its_words() -> None:
@@ -719,10 +719,10 @@ def test_a_closing_sentence_held_on_a_name_ends_as_the_round_is_told() -> None:
         "(an API's call lines, an export, a decoded text); a keep of it as written is refused, "
         "and the same words with a citation added are a keep; rewrite it in your own words on "
         "the lines shown, citing the entry they come from, saying what the lines show and what "
-        f"stays unknown, {_DENIAL}, or drop it; if no answer for it passes the checks, it is left "
-        f'out of the report: "{_UNKNOWN}" ({fact.id})'
+        f"stays unknown, {_DENIAL}, or drop it; only a drop leaves "
+        f'it out of the report: "{_UNKNOWN}" ({fact.id})'
     ) in prompt_text(passages)
-    ends = f"{_NAME_ENDS} {_LEFT_OUT}"
+    ends = f"{_NAME_ENDS} {_LEFT_ON_A_SOURCE}"
     # A keep in any form, and the same words with a citation added, are refused, each
     # told what to do and offered no source to quote.
     for row in (
@@ -862,9 +862,16 @@ _TWO_REDO_ENDS = (
     "or drop it; the same words with a citation added are a keep."
 )
 _FAILED_ENDS = f"ewrite it citing ev_0107 and saying what it answered, {_DENIAL}, or drop it."
-# What every refusal of an answer for a held sentence ends with: a refused last answer leaves
-# it out, in a closing passage and in the body alike.
+# What every refusal of an answer for a held sentence ends with, in a closing passage and in
+# the body alike: of one the ledger says otherwise of, and of one it only holds lines on.
 _LEFT_OUT = "If no answer for it passes the checks, it is left out of the report."
+_LEFT_ON_A_SOURCE = "Only a drop leaves it out of the report."
+
+
+def _left_end(path: str) -> str:
+    return _LEFT_ON_A_SOURCE if path.endswith("held on a name") else _LEFT_OUT
+
+
 _LEAVING = "or, leaving it out, give the reason."
 _SLOT_ROW = f"(*_DAT_{SLOT:x})(self,&mode);  /* {SLOT:x} = {CALLED} */"
 _FAILED_ROW = 'ev_0101 ("lift_routine") failed: "no function there"'
@@ -1267,7 +1274,7 @@ def test_every_answer_to_a_held_sentence_draws_what_the_round_is_told(
     found = agreement_violations({"sentences": [{**rows[action], "passage": pid}]}, passages)
     # Each refusal ends saying what becomes of the sentence if its last answer is refused.
     assert [(v.code, v.message) for v in found] == [
-        (code, f"{message} {_LEFT_OUT}") for code, message in _EXPECTED[path][action]
+        (code, f"{message} {_left_end(path)}") for code, message in _EXPECTED[path][action]
     ]
     # No finding on a held sentence offers a keep where a keep is refused.
     if pid == "limitations":
@@ -1283,8 +1290,8 @@ def test_every_answer_to_a_held_sentence_draws_what_the_round_is_told(
             "shows (an API's call lines, an export, a decoded text); keep it naming that fact, "
             'with "quote": words inside one of its rows that name what the sentence names, '
             "copied exactly; or rewrite it in your own words on the lines shown, citing an entry "
-            f"the fact cites, {_DENIAL}; or drop it; if no answer for it passes the checks, it is "
-            f'left out of the report: "{_UNKNOWN}" (ledger.1)',
+            f"the fact cites, {_DENIAL}; or drop it; only a drop leaves "
+            f'it out of the report: "{_UNKNOWN}" (ledger.1)',
         ),
         (
             "held to one redone call",
@@ -1332,7 +1339,7 @@ def test_a_held_sentence_no_row_lists_is_told_its_own_ends(path: str, ends: str)
     found = agreement_violations({"sentences": []}, passages_of(report(), entries=ledger()))
     (unlisted,) = [v for v in found if v.code == HELD_UNLISTED_CODE]
     assert unlisted.message.endswith(
-        f"List it: {ends} {_LEFT_OUT} Answer with every row again, this one included."
+        f"List it: {ends} {_left_end(path)} Answer with every row again, this one included."
     )
 
 
@@ -1349,7 +1356,7 @@ def test_a_held_body_rewrite_naming_no_passage_a_quote_may_stand_in_is_told_only
     # Nothing is said of a quote, given or not: no passage it names is one a quote may stand in.
     assert [v.message for v in found if v.code == KEEP_UNQUOTED_CODE] == [
         f"row 1: introduction rewrites {sentence!r} {_READ_AS_KEPT}, but it names no passage "
-        f"listed that a quote may stand in: {_BODY_ENDS} {_LEFT_OUT}"
+        f"listed that a quote may stand in: {_BODY_ENDS} {_LEFT_ON_A_SOURCE}"
     ]
 
 
@@ -1460,7 +1467,7 @@ def test_a_rewrite_dropping_a_cited_id_of_a_held_sentence_is_told_to_drop_it() -
 _UNKNOWN_CITED = f"The runtime result of `{CALLED}` is not known [ev_0109]."
 _BODY_KEEP = (
     'or keep it naming ledger.1, with "quote": words inside one of its rows that name what the '
-    f"sentence names, copied exactly, or drop it. {_LEFT_OUT}"
+    f"sentence names, copied exactly, or drop it. {_LEFT_ON_A_SOURCE}"
 )
 
 

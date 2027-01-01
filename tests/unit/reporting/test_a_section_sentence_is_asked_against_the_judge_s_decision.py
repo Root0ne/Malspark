@@ -532,7 +532,7 @@ def _fact_and_judge(row: dict[str, Any], *, held: bool) -> tuple[MalwareReport, 
     from malspark.pipeline.validation import EntryTexts
 
     if held:
-        from tests.unit.reporting.test_a_held_sentence_no_answer_passes_for_is_left_out import (
+        from tests.unit.reporting.test_a_held_sentence_no_answer_passes_for_stands import (
             _ledger,
             _on_fact_and_held,
         )
@@ -777,13 +777,12 @@ def test_the_refusal_on_a_judge_passage_tells_the_end_the_round_gives(decision: 
     # every refusal of it once, as for any held sentence.
     assert "of the judge's decision" in found[0].message
     assert "stands as written" not in said
-    assert all(
-        v.message.count("If no answer for it passes the checks, it is left out") == 1 for v in found
-    )
+    assert all(v.message.count("Only a drop leaves it out") == 1 for v in found)
     counts, records = apply_rows(
         {"sentences": [row]}, passages_of(report, entries=ledger), citable=citable
     )
-    assert counts["dropped"] == 1 and held not in report.technical_analysis.string_resolution.body  # type: ignore[union-attr]
+    # The decision names the technique and states nothing otherwise of the sentence.
+    assert counts["dropped"] == 0 and held in report.technical_analysis.string_resolution.body  # type: ignore[union-attr]
     assert agreement.JUDGE_LEFT_OUT_CODE not in [v.code for v in records]
 
     # A sentence nothing holds is told no end, and stands as written.
@@ -1267,4 +1266,8 @@ def test_a_drop_on_the_judge_s_decision_where_none_passes_opens_a_turn_and_is_re
     calls, _counts, by_code, unresolved, _report = _asked_of(_host_summary, [row], [row])
     # A refusal of the drop itself, not a question beside one: asked again, counted, recorded.
     assert calls == 2 and by_code.get(UNKNOWN_SOURCE_CODE)
-    assert [code for code, _message in unresolved] == [UNKNOWN_SOURCE_CODE]
+    # The sentence stands, and its own record says so.
+    assert [code for code, _message in unresolved] == [
+        UNKNOWN_SOURCE_CODE,
+        agreement.HELD_KEPT_CODE,
+    ]

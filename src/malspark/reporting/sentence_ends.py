@@ -15,7 +15,9 @@ wildcard's ``*.*`` closes nothing. A period ends no sentence when
   "i.e.", "U.S."),
 * it sits inside a number ("1.2": no white space follows it),
 * it is the last of a "..." inside a code span or a quotation of its line ("the list
-  'sha256 ... crc64' stands in it"), or
+  'sha256 ... crc64' stands in it"),
+* it is the last of a "..." that stands for words left out of a command: a name and its "="
+  follow it ("it runs sc create ... start= auto"), or
 * the platform's own fact on the sentence follows it (:data:`FACT_AFTER`): the two are one
   statement, and no reader keeps one of them without the other.
 
@@ -150,6 +152,10 @@ def _set_apart(text: str, at: int, following: int) -> bool:
     return False
 
 
+# A name that is given a value: what may open no sentence.
+_SETS = re.compile(r"[A-Za-z][\w-]{0,40}=")
+
+
 def ends_sentence(text: str, at: int) -> bool:
     """Whether the mark at ``text[at]`` ends a sentence, as the module's rule reads it."""
     if text[at : at + 1] not in (".", "!", "?"):
@@ -170,7 +176,8 @@ def ends_sentence(text: str, at: int) -> bool:
         following += 1
     if following == len(text):
         return True
-    return not (_SINGLE_LETTERS.fullmatch(word) or _set_apart(text, at, following))
+    left_out = text[max(at - 2, 0) : at] == ".." and _SETS.match(text, following)
+    return not (left_out or _SINGLE_LETTERS.fullmatch(word) or _set_apart(text, at, following))
 
 
 def pieces(sentence: str) -> list[str]:

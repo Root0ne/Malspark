@@ -72,7 +72,8 @@ def test_no_answer_rewrites_a_judge_text_or_touches_the_verdict() -> None:
     ]
     counts, _found = apply_rows({"sentences": rows}, list(passages.values()))
 
-    assert counts["rewritten"] == 0 and counts["dropped"] == 3
+    # The drop leaves its sentence out of the analyst report; a rewrite is no answer and does not.
+    assert counts["rewritten"] == 0 and counts["dropped"] == 1
     assert _verdict(report) == before
     assert report.severity is not None and report.severity.business_impact == IMPACT
 

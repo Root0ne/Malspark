@@ -84,6 +84,7 @@ from malspark.reporting.dedupe import (
     registry_record,
     selected_control_set,
 )
+from malspark.reporting.own_command_words import ON_NAMED_HOST
 from malspark.reporting.own_commands import OwnCommands, own_commands, task_name
 from malspark.reporting.own_texts import OwnRows, own_rows
 
@@ -993,6 +994,7 @@ class StatedHostValue:
     # whether no record of a run names it.
     created_in: tuple[str, ...] = ()
     in_no_run: bool = False
+    created_on_named_host: bool = False
 
     @property
     def holders(self) -> tuple[str, ...]:
@@ -1013,7 +1015,14 @@ def exported_value(kind: HostKind | None, stated: str) -> str:
     text = str(stated or "").strip()
     if kind is not None and kind.shape == "file_name":
         return text.lstrip("\\/")
-    return text
+    return _without_account(kind, text)
+
+
+def _without_account(kind: HostKind | None, text: str) -> str:
+    """A registry key or value of a signed-in user of the guest under ``HKEY_CURRENT_USER``,
+    as every export writes it: the account's number is one machine's."""
+    registry = kind is not None and kind.table_kind in ("registry", "registry_value")
+    return full_hive(text) if registry and _ACCOUNT_RE.search(text) else text
 
 
 def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> StatedHostValue:
@@ -1027,7 +1036,8 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
     stated = str(getattr(item, "value", "") or "").strip()
     held = getattr(item, "held_in", None)
     piece = _piece_of(item, report)
-    value = (piece.recorded_as if piece else "") or exported_value(kind, stated)
+    recorded = _without_account(kind, piece.recorded_as) if piece else ""
+    value = recorded or exported_value(kind, stated)
     unread = int(getattr(getattr(report, "dynamic", None), "indicators_unread", 0) or 0)
     return StatedHostValue(
         kind=kind,
@@ -1035,7 +1045,7 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         stated=stated,
         value=value,
         piece=piece is not None,
-        recorded_as=piece.recorded_as if piece else "",
+        recorded_as=recorded,
         recorded_reason=_recorded_reason(kind, value, report),
         held_in=tuple(str(ref) for ref in held) if held is not None else None,
         held_inside=tuple(str(ref) for ref in getattr(item, "held_inside", None) or ()),
@@ -1051,6 +1061,7 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         read_in_part=bool(unread) and indicators_read_in_part(report),
         created_in=tuple(str(ref) for ref in getattr(item, "created_in", None) or ()),
         in_no_run=bool(getattr(item, "in_no_run", None)),
+        created_on_named_host=bool(getattr(item, "created_on_named_host", None)),
     )
 
 
@@ -1067,9 +1078,10 @@ def _piece_of(item: Any, report: Any) -> CommandPiece | None:
 
 def identifier_value(item: Any, report: Any) -> str:
     """A row's value as every table prints it: as written, or, for a piece of a registry
-    command, the key or value the record settles it is."""
+    command, the key or value the record settles it is; never by an account's number."""
     piece = _piece_of(item, report)
-    return (piece.recorded_as if piece else "") or str(item.value)
+    value = (piece.recorded_as if piece else "") or str(item.value)
+    return _without_account(typed_kind(getattr(item, "kind", "")), value)
 
 
 def identifier_values(items: Iterable[Any], report: Any) -> list[str]:
@@ -1224,7 +1236,8 @@ def stated_reason(stated: StatedHostValue) -> str:
     shown = stated.use == CREATES_OR_WRITES
     said = f"stated by the analysis ({word}{f', {stated.use}' if shown else ''}), {found}"
     if stated.created_in and (stated.in_no_run or not shown):
-        said += f"; {CREATED_IN_CODE} ({', '.join(stated.created_in)})"
+        said += f"; {CREATED_IN_CODE}{f' {ON_NAMED_HOST}' if stated.created_on_named_host else ''}"
+        said += f" ({', '.join(stated.created_in)})"
         said += f", and {NO_RUN_SHOWED_IT}" if stated.in_no_run else ""
     if kind is not None and indicator_pattern(kind.table_kind, stated.value) is None:
         listed = generic or kind.table_kind == "service"
@@ -1265,7 +1278,9 @@ def created_in_code_alone(answer: Any) -> str:
 
     said = str(answer or "")
     alone = CREATED_IN_CODE in said and NO_RUN_SHOWED_IT in said
-    return f"{CREATED_IN_CODE}, and {NO_RUN_SHOWED_IT}" if publishes(said) and alone else ""
+    code = f"{CREATED_IN_CODE} {ON_NAMED_HOST}"
+    code = code if code in said else CREATED_IN_CODE
+    return f"{code}, and {NO_RUN_SHOWED_IT}" if publishes(said) and alone else ""
 
 
 def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
@@ -2781,7 +2796,8 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
     is held by the function index that lists it (:class:`_OwnFunctionRows`).
 
     And ``created_in``, for a value held: the entry of the program's own code that holds
-    the whole command creating it, with ``in_no_run`` where no record of a run names it.
+    the whole command creating it, with ``created_on_named_host`` where every such command names
+    the host it is for and ``in_no_run`` where no record of a run names it.
     """
     from malspark.reporting.renderers.stix_renderer import one_reading
 
@@ -2836,7 +2852,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
         # What the same scan found where nothing holds it whole: the refusal's words.
         item.unheld_as = (scan.unheld_as or None) if scan is not None else None
         item.recorded_as = None
-        item.held_inside = item.created_in = item.in_no_run = None
+        item.held_inside = item.created_in = item.in_no_run = item.created_on_named_host = None
         if scan is None:
             continue
         kind = typed_kind(getattr(item, "kind", ""))
@@ -2913,6 +2929,9 @@ class _Creations:
         if not self._creates(kind, value):
             return
         item.created_in = [self._own.entry]
+        named = {"scheduled_task": "task"}.get(kind.table_kind, kind.table_kind)
+        if (named, task_name(value)) in self._own.on_named_host:
+            item.created_on_named_host = True
         # A run may write a key's hive in another spelling than the code does.
         looked_for = hiveless_key(value, value_suffix=False) if kind.shape == "key" else value
         if self._report is not None and not self._events.names(kind.table_kind, looked_for):

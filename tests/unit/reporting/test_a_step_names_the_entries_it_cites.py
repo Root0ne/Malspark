@@ -97,7 +97,7 @@ def test_an_entry_no_sentence_cites_is_the_step_s() -> None:
 def test_a_step_with_no_sentence_left_names_no_entries() -> None:
     report = _report(f"{OPENING} Reads its index.", "ev_0001")
     report.flagged_statements = [
-        FlaggedStatement(sentence=s, code="report.citation_wrong_entry", label="x")
+        FlaggedStatement(sentence=s, code="narrative.claim_doubted", label="x")
         for s in (OPENING, "Reads its index.")
     ]
 

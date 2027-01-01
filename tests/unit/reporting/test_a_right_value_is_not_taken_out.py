@@ -3,8 +3,8 @@
 A table cell joining values is read value by value, by one helper for every table; a row is
 withheld where none of its values is held, and printed with the others named where some are.
 In the agreement round an entry that holds a value stands above a section that calls it not
-shown, and a cell of values alone whose quote is refused stands where its entries hold them.
-Any other sentence, a false row and a right correction end as before. Names, values and ids
+shown, and a cell or a bullet kept on a quote the checks refuse stands. A false row and a right
+correction end as before. Names, values and ids
 are made up.
 """
 
@@ -41,7 +41,6 @@ from malspark.reporting.models import (
 from malspark.reporting.renderers.markdown import ANALYST, BUNDLE, MarkdownRenderer
 from malspark.reporting.section_agreement import (
     CLAIM_LED,
-    DROPPED_CODE,
     ENTRY_ROWS_CODE,
     HELD_KEPT_CODE,
     REWRITE_LOSES_HELD_VALUE_CODE,
@@ -51,7 +50,6 @@ from malspark.reporting.section_agreement import (
     Refuted,
     agreement_violations,
     apply_rows,
-    prompt_text,
 )
 from malspark.schemas.evidence import LedgerEntry, entry_ids_in
 from tests.linear_cost import assert_scales_grown
@@ -459,100 +457,38 @@ BULLET = "The sample starts helperTool.exe at 0x40a1f0, a step whose output was 
 CELL = "a table cell, every sentence of which is answered"
 
 
-def _kept(
-    sentence: str,
-    section: str = "A helper runs.",
-    *,
-    whole: str = CELL,
-    entries: EntryTexts | None = None,
-    cites: str = "ev_0002",
-    **more: Any,
-) -> tuple[dict[str, int], list[Any], list[str]]:
-    source = _passage("section.1", section, SECTION_5)
+def test_every_checkable_value_is_read_whole() -> None:
+    text = 'It sends "a b" from 10.0.0.1 to https://evil.example/p, C:\\x\\y.exe and RC4 [ev_0001].'
+    values = ["a b", "10.0.0.1", "https://evil.example/p", "C:\\x\\y.exe", "RC4"]
+    assert checkable_values(text) == values
+    assert only_values("CBC, mixBlocks") and not only_values("It is mixBlocks")
+
+
+@pytest.mark.parametrize("whole", [CELL, "a capability bullet"])
+@pytest.mark.parametrize("sentence", ["mixBlocks (0x40a1f0), 4235760", BULLET])
+def test_a_cell_or_a_bullet_whose_quote_is_refused_stands(sentence: str, whole: str) -> None:
     cell = _passage(
         "capability_summary.1",
         sentence,
         closing=True,
         whole=whole,
         held=(sentence,),
-        cites=frozenset({cites}),
-        **more,
+        cites=frozenset({"ev_0002"}),
     )
     row = {
         "passage": cell.id,
         "sentence": sentence,
         "decision": "keep",
         "quote": "words that stand nowhere",
-        "sources": [source.id],
+        "sources": [SECTION.id],
     }
     counts, records = apply_rows(
-        {"sentences": [row]}, [source, cell], entries=entries or _entries(), citable=[cites]
+        {"sentences": [row]}, [SECTION, cell], entries=_entries(), citable=["ev_0002"]
     )
-    return counts, records, cell.__dict__["written"]
-
-
-@pytest.mark.parametrize("sentence", [BULLET, "helperTool.exe was run by the sample."])
-@pytest.mark.parametrize("whole", [CELL, "a capability bullet"])
-def test_a_sentence_that_states_an_act_is_left_out_with_its_quote(
-    sentence: str, whole: str
-) -> None:
-    # Whatever a section says: its quote is what bears it out.
-    counts, records, written = _kept(sentence, sentence, whole=whole)
-    assert counts["dropped"] == 1
-    assert [v.code for v in records] == [DROPPED_CODE]
-    assert not any("helperTool" in text for text in written)
-
-
-def test_a_cell_of_values_its_entries_hold_stands() -> None:
-    cell = "mixBlocks (0x40a1f0), 4235760"
-    counts, records, written = _kept(cell)
-    assert counts["dropped"] == 0 and counts["held_kept"] == 1 and written in ([], [cell])
+    assert counts["dropped"] == 0 and counts["held_kept"] == 1
+    assert cell.__dict__["written"] in ([], [sentence])
     (record,) = records
     assert record.code == HELD_KEPT_CODE and record.answered
-    assert "ev_0002 holds every value it states" in record.message
-    # No cell: a sentence of the summary; and one a line of the ledger holds.
-    assert _kept(cell, whole="a capability bullet")[0]["dropped"] == 1
-    assert _kept(cell, ledger_named=((cell, ("ledger.1",)),))[0]["dropped"] == 1
-
-
-def test_a_cell_of_what_the_platform_gave_is_borne_out_by_no_launch() -> None:
-    assert _kept("--modeAlpha", entries=_launched(), cites="ev_0001")[0]["dropped"] == 1
-    assert _kept("mixBlocks", entries=_entries())[0]["dropped"] == 0
-
-
-def test_the_question_says_when_a_refused_quote_leaves_a_cell_standing() -> None:
-    def _told(text: str, whole: str = CELL) -> bool:
-        cell = _passage("cell.1", text, closing=True, whole=whole, emptied="it prints nothing")
-        return (
-            "In [cell.1] a sentence of values alone stands where only its quote is refused and "
-            "the entries it cites hold each value."
-        ) in prompt_text([SECTION, cell])
-
-    assert _told("mixBlocks (0x40a1f0)")
-    assert not _told("mixBlocks deletes copies") and not _told("mixBlocks", "a capability bullet")
-
-
-@pytest.mark.parametrize(
-    "cell",
-    [
-        "mixBlocks (0x40a1f0), RC4",
-        "mixBlocks, key at 0x40ffff",
-        "counter mode in mixBlocks",
-        "mixBlocks deletes copies",
-        "copies wiped by mixBlocks",
-        "No mixBlocks",
-        "a plain phrase",
-    ],
-)
-def test_a_cell_with_one_thing_no_entry_holds_or_an_act_is_left_out(cell: str) -> None:
-    assert _kept(cell)[0]["dropped"] == 1
-
-
-def test_every_checkable_value_is_read_whole() -> None:
-    text = 'It sends "a b" from 10.0.0.1 to https://evil.example/p, C:\\x\\y.exe and RC4 [ev_0001].'
-    values = ["a b", "10.0.0.1", "https://evil.example/p", "C:\\x\\y.exe", "RC4"]
-    assert checkable_values(text) == values
-    assert only_values("CBC, mixBlocks") and not only_values("It is mixBlocks")
 
 
 def _both_grown(n: int) -> tuple[str, str]:

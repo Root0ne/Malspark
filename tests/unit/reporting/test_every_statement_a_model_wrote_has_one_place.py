@@ -249,7 +249,7 @@ def test_a_text_without_end_marks_is_one_statement() -> None:
 
 
 def test_a_heading_a_lead_in_and_an_empty_cell_state_nothing() -> None:
-    text = "## What it does\n\nIt has two parts:\n- It reads.\n- It writes.\n"
+    text = "## What it does\n\nIt has two parts:\n- It reads.\n- It writes [ev_0001].\n"
     states = {s.text: s.states for s in statements_in(_text(text))}
     assert states["It has two parts:"] is False
     assert not any(states[said] for said in states if said.startswith("#"))

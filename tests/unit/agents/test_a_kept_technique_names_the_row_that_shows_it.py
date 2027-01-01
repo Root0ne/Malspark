@@ -25,11 +25,13 @@ from malspark.agents.judge_agent import (
     TECHNIQUE_MAP_FORM,
     TECHNIQUE_QUESTION_NOT_ASKED,
     JudgeAgent,
+    TechniqueReading,
+    _without_doubted,
     question_evidence,
     read_technique_answer,
     technique_question_text,
 )
-from malspark.extractors.act_rows import NO_ROW_CODE
+from malspark.extractors.act_rows import NO_ROW_CODE, ActRows
 from malspark.extractors.capability_matrix import build_capability_matrix, judge_questions
 from malspark.reporting.judge_decision import judge_decision
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
@@ -44,7 +46,7 @@ from malspark.schemas.isr_models import (
     AgentISR,
     ClaimEvidence,
 )
-from malspark.schemas.stix_models import Bundle, TechniqueReview
+from malspark.schemas.stix_models import Bundle, CheckedDecision, TechniqueDecision, TechniqueReview
 
 IN_BUNDLE = "T1112"  # Modify Registry
 HIDES = "T1027"  # Obfuscated Files or Information: claimed on a rule match alone
@@ -52,6 +54,15 @@ DELETES = "T1070.004"  # File Deletion: claimed on code
 CHECKED = "T1041"  # Exfiltration Over C2 Channel: passed to a lookup, on no claim
 ROW = "DeleteFileW(lpPath);"
 RUN = {"processes": [{"pid": 12, "name": "a.exe", "command_line": "a.exe --send C:\\x"}]}
+SEEN = {
+    "indicators": [
+        {
+            "signature": "Erases",
+            "description": "file deleted",
+            "process": {"id": 1, "image": "a.exe"},
+        }
+    ]
+}
 SENDS = "The beacon sends the host data it collected out over its command and control channel"
 
 
@@ -88,6 +99,13 @@ def _ledger() -> list[LedgerEntry]:
             tool="sandbox_processes",
             output=json.dumps(RUN),
             structured=RUN,
+        ),
+        LedgerEntry(
+            id="ev_0008",
+            agent="dynamic",
+            tool="sandbox_signatures",
+            output=json.dumps(SEEN),
+            structured=SEEN,
         ),
     ]
 
@@ -222,6 +240,24 @@ class TestAKeep:
         assert said in MarkdownRenderer().render(report)
         assert "EraseEverything" not in cells[DELETES].note
 
+    @pytest.mark.parametrize(
+        ("row", "stands"),
+        [
+            ("Erases: a.exe (process 7): file deleted", True),
+            ("Erases: a.exe (process 1), seen 3 times", False),
+        ],
+        ids=["its event", "its name alone"],
+    )
+    def test_a_row_not_found_beside_signatures_stands_where_it_tells_an_event(
+        self, row: str, stands: bool
+    ) -> None:
+        cells, published, _report_ = _report(_asked([_row(DELETES, "ev_0008", row)])[0])
+
+        assert (DELETES in published) is stands
+        said = cells[DELETES].note if stands else cells[DELETES].not_published
+        why = "which was not found there as quoted" if stands else "was not found in ev_0008"
+        assert why in said and "ev_0008" in said
+
     def test_a_long_copy_is_cut_in_print_and_kept_whole(self) -> None:
         copied = f"{ROW} (the path is {'x' * 5_000})"
         cells, _published, report = _report(_asked([_row(DELETES, "ev_0002", copied)])[0])
@@ -264,6 +300,26 @@ class TestAMap:
         assert (mapped.decision, mapped.evidence_id) == ("map", "ev_0003")
         assert _report(review)[1][CHECKED].evidence_ids == ["ev_0003"]
 
+    def test_on_a_row_not_found_beside_signatures_is_not(self) -> None:
+        said = _row(CHECKED, "ev_0008", "Erases: a.exe (process 7): file deleted", "map")
+        review, _ = _asked([{**said, "evidence_ids": ["ev_0008"], "reason": SENDS}])
+        cells, published, _report_ = _report(review)
+
+        assert CHECKED not in published
+        assert "(the row it copied was not found in ev_0008)" in cells[CHECKED].not_published
+
+    @pytest.mark.parametrize(("decision", "stays"), [("map", False), ("keep", True)])
+    def test_read_of_a_broken_answer_is_not_read_where_its_row_would_not_do(
+        self, decision: str, stays: bool
+    ) -> None:
+        row = _row(CHECKED, "ev_0008", "Erases: a.exe (process 7): file deleted", decision)
+        kind = CheckedDecision if decision == "map" else TechniqueDecision
+        said = kind(technique_id=row.pop("id"), **row)
+        reading = TechniqueReading([said], [], doubted=frozenset({CHECKED}))
+
+        read = _without_doubted(reading, [CHECKED], ActRows(_ledger()))
+        assert (read.decisions, read.unread) == (([said], []) if stays else ([], [CHECKED]))
+
     def test_on_a_row_found_nowhere_is_not_and_keeps_the_row(self) -> None:
         said = _row(CHECKED, "ev_0003", "SendEverything(host);", "map")
         review, _ = _asked([{**said, "evidence_ids": ["ev_0003"], "reason": SENDS}])
@@ -272,7 +328,7 @@ class TestAMap:
         assert CHECKED not in published
         assert cells[CHECKED].not_published == (
             "the judge mapped it and named no row that shows the act "
-            "(the row it quoted is not in ev_0003)"
+            "(the row it copied was not found in ev_0003)"
         )
         assert "copied it: `SendEverything(host);`" in MarkdownRenderer().render(report)
 

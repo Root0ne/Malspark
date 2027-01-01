@@ -405,8 +405,10 @@ is assembled from what the run gathered rather than recomputed beside it:
   (`validation.claim_does_not_describe_violation`) — carried by the bundle or
   not, asked once either way with the check's finding under it
   (`undescribed_technique_finding`) — (`capability_matrix.judge_questions`),
-  each with the claim or finding text and its evidence ids: keep or drop, with
-  a reason, and for a keep the one entry and the row of it that show the act
+  each with the claim or finding text and its evidence ids, and with the whole
+  commands of the program's own code it speaks of, three at most, by the name one creates or by
+  its function, its program and one more of its words
+  (`reporting.own_command_words`): keep or drop, with a reason, and for a keep the one entry and the row of it that show the act
   (`evidence_id`, `row`). **A keep and a map stand on that row**
   (`extractors.act_rows`): the entry is one of the run's ledger, its call
   answered and it is no lookup of the catalogue; the row is found in its answer,
@@ -417,7 +419,13 @@ is assembled from what the run gathered rather than recomputed beside it:
   otherwise, and a line of code with the judge's own words before or behind it,
   which prove nothing: every call it gives and every value it gives a name has to
   stand in the code, and a line such as "return 0;" with words around it finds
-  nothing; and it is of a kind that can show an act, read from what the
+  nothing; a record may also be told in words (`extractors.told_rows`), every part of
+  the row being one record's, and "..." in such a row stands for what is left out: a
+  value is then told by its beginning, by its end from a separator of a path or a key
+  on, or by both, in twelve characters or more that fit one value of the entry; a call
+  a function index states is found as the analysts are told it, with a text it is
+  given; and it is of a kind
+  that can show an act, read from what the
   entry declares or, for a tool nobody declared, from what its answer holds: a
   line of code, of a macro or of a script, a record of the run, or what a
   signature was seen on (a description, a value, a command beside it, with or
@@ -431,12 +439,16 @@ is assembled from what the run gathered rather than recomputed beside it:
   of a tool whose answer the check does not know (a name, a rule or a title there
   opens no event), and one of a kind that tells of the file, such as its header
   or its list of functions, whose note reads "which is neither a line of code nor
-  a record of the run". A row that is not in the entry named is looked for in the
+  a record of the run". Where nothing is found, that is all that is said ("the row it
+  copied was not found in \<entry>"). Such a row is looked for in the
   others the question showed for the technique and in the code of the same routine
   (`ActRows.elsewhere`); found there, that entry is cited in the named one's place
   and the note says "which it gave as a row of \<entry>". A map on a line
-  of code found nowhere is refused, since no analyst claims the technique; a map on
-  a record of the run, on a row of a tool nobody declared, or on lines that stand in the
+  of code, or beside an entry of signatures, found nowhere is refused, since no analyst
+  claims the technique; a keep stands there with the note unless its row is too short to
+  state anything, or holds a signature's name, whole or cut short, and nothing that
+  signature was seen on; a map on
+  any other record of the run, on a row of a tool nobody declared, or on lines that stand in the
   entry named and say nothing by themselves, and a keep stand with the note. The report prints the entry's id; the evidence bundle prints the row beside
   the technique too, cut to its cell, as the judge's copy and never as the entry's text
   (`CapabilityCell.judge_row`). One whose row does not stand is not
