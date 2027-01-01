@@ -1877,7 +1877,8 @@ class ListingNotes:
     (``agents.tool_answer_clearing``): once it has grown, which notes went with
     them is not looked up, and every address may be said again. ``run`` gives
     the calls of the job's ledger, every agent's of the stages before: read once,
-    and only for which file a source holds.
+    and only for which file a source holds. ``introduced`` is the entry of the index where
+    the caller says itself what it is.
     """
 
     def __init__(
@@ -1887,6 +1888,7 @@ class ListingNotes:
         cleared: Callable[[], int] = lambda: 0,
         sample: Callable[[], Collection[str]] = tuple,
         run: Callable[[], Iterable[Any]] = tuple,
+        introduced: str = "",
     ) -> None:
         self._held = held
         self._entries = entries
@@ -1899,7 +1901,7 @@ class ListingNotes:
         self._read: dict[Any, Any] = {}
         self._cleared_then = 0
         # The index entry a note still in the conversation has introduced.
-        self._introduced = ""
+        self._introduced = introduced
         self._told: set[tuple[str, int | str]] = set()
         # What was said of addresses asked for and of searches, in its words.
         self._above = ""
@@ -1964,11 +1966,13 @@ class ListingNotes:
         limit: int = MAX_NOTE_CHARS,
         offered: OfferedArguments | None = None,
         lists: int = LISTS_SIZES[0],
+        apart: Collection[int] = (),
     ) -> str:
         """What stands beside ``entry``'s answer ``text``, or ``""`` where nothing is to be said.
 
         ``offered`` is what the tool's schema says of its arguments, and ``lists`` how many
-        characters the calls that are handed texts have beside ``limit``.
+        characters the calls that are handed texts have beside ``limit``. ``apart`` are the
+        functions the caller names itself: only offsets of a listing are said of them too.
         """
         offered = offered or OfferedArguments()
         if kind_of(entry) == INDEX_KIND or not _may_read_the_file(entry):
@@ -1988,9 +1992,10 @@ class ListingNotes:
             found += _number_facts(plain)
             found += _facts(plain, addresses, held, asked)
             found += _unread_facts(plain, addresses, held, offsets)
-        questions = _asked_facts(
-            plain, asked, {f.address for f in found if f.part == "function"}, held
-        )
+        if apart and not offsets:
+            found = [f for f in found if f.part != "function" or f.address not in apart]
+        named = {f.address for f in found if f.part == "function"}
+        questions = _asked_facts(plain, asked, named.union(apart), held)
         sought: list[_Sought] = []
         unread, outcome = 0, ""
         imported: list[tuple[str, str]] = []

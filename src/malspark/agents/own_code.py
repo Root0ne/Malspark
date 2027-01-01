@@ -94,6 +94,7 @@ from malspark.schemas.evidence import LedgerEntry
 __all__ = [
     "CodeShown",
     "Listed",
+    "ListedText",
     "OwnCode",
     "OwnFunction",
     "cited",
@@ -222,6 +223,21 @@ class Listed:
     in_part: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
 
 
+class ListedText(NamedTuple):
+    """The listing one entry holds of one function, and whether it proves to be whole."""
+
+    entry: str
+    text: str
+    whole: bool
+    disassembled: bool
+    # Where its part of the function begins: an address, or the place of a page.
+    begins: int = 0
+    # Every function the text shows, where it shows several.
+    shows: tuple[int, ...] = ()
+    # The name its signature prints, where the index does not give this function that name.
+    named: str = ""
+
+
 @dataclass
 class CodeShown:
     """Which entries show the code of a place, by the text each holds (:func:`code_shown`).
@@ -236,10 +252,18 @@ class CodeShown:
     # The entries that hold the whole body of a function, and those that hold its beginning.
     bodies: dict[int, dict[str, None]] = field(default_factory=dict)
     begun: dict[int, dict[str, None]] = field(default_factory=dict)
+    # What each entry lists of a function, in the order read: the one place that gives the text.
+    texts: dict[int, list[ListedText]] = field(default_factory=dict)
+    # The entries whose listings show a function whole only together, as pages or ranges do.
+    together: dict[int, dict[str, None]] = field(default_factory=dict)
     # The functions an answer may show more of than its text proves.
     untold: set[int] = field(default_factory=set)
+    # The functions a call of a tool nobody declared names, whatever its answer shows.
+    asked: set[int] = field(default_factory=set)
     # Whether an answer shows a function nobody can place.
     unplaced: bool = False
+    # The entries that hold code which stands under no function of ``texts``.
+    unfiled: set[str] = field(default_factory=set)
 
     def at(self, address: int) -> tuple[str, ...]:
         """The entries that show the code at a virtual address."""
@@ -252,6 +276,73 @@ class CodeShown:
             if shown:
                 found |= dict.fromkeys(e for e, end in shown.items() if not before or address < end)
         return tuple(found)
+
+    def _file(self, start: int, piece: ListedText) -> None:
+        """What one entry lists of the function at ``start``."""
+        self.texts.setdefault(start, []).append(piece)
+
+    def add_instructions(
+        self, entry_id: str, said: str, text: _Text, asked: Iterable[int], less: bool | None
+    ) -> tuple[int, ...]:
+        """One text of instructions, under every function it shows; gives those.
+
+        ``less`` is whether its document says that it is a part, ``None`` where no text alone is
+        read for a whole function.
+        """
+        found = self.places.shown_in(text.at, asked)
+        shows = tuple(found) if len(found) > 1 else ()
+        for start, lines in found.items():
+            whole = less is False and _Shown(self.places).whole(
+                start, text._replace(at=tuple(lines)) if shows else text, False, True
+            )
+            begins = min(self.places.virtual(line.address) for line in lines)
+            self._file(start, ListedText(entry_id, said, whole, True, begins, shows))
+        return tuple(found)
+
+    def add_function(self, entry_id: str, said: str, text: _Text, asked: int, proved: bool) -> None:
+        """One disassembly of the function at ``asked``, ``proved`` to be whole or not, under it
+        and every other it runs on through."""
+        at = self.places.of(asked)
+        found = self.places.shown_in(text.at, [asked])
+        # A text in no form read here is of the function that was asked for.
+        found = found or {at: []}
+        shows = tuple(found) if len(found) > 1 else ()
+        for start, lines in found.items():
+            begins = min((self.places.virtual(line.address) for line in lines), default=0)
+            proof = proved and start == at
+            self._file(start, ListedText(entry_id, said, proof, True, begins, shows))
+
+    def add_bodies(
+        self,
+        start: int | None,
+        entry_id: str,
+        said: str,
+        whole: bool,
+        part: bool,
+        begins: int = 0,
+        printed: str = "",
+    ) -> None:
+        """One decompiled text, under the function it is of and every other whose body it holds.
+
+        ``whole`` is of the function at ``start``, ``part`` whether the answer is not all, and
+        ``printed`` the name its signature has, which is said where the index gives another or none.
+        """
+        found = {} if start is None else {start: whole}
+        for name, closed in _bodies(_ASIDE.sub(" ", said)):
+            at = self._start(name) if name else None
+            if at is not None:
+                found.setdefault(at, closed and not part)
+        shows = tuple(found) if len(found) > 1 else ()
+        for at, held in found.items():
+            at_page = begins if at == start else 0
+            other = printed if at == start and self._is_another(printed, at) else ""
+            self._file(at, ListedText(entry_id, said, held, False, at_page, shows, other))
+
+    def _is_another(self, printed: str, start: int) -> bool:
+        """Whether a printed name is neither made of an address nor the index's of ``start``."""
+        if not printed or _generic_address(printed) is not None:
+            return False
+        return _folded(printed) != _folded(self.places.index.name_at(start))
 
     def add_lines(
         self, entry_id: str, lines: Iterable[ListedLine], *, joined: bool = False
@@ -273,22 +364,39 @@ class CodeShown:
         """An answer of a tool nobody declared, as far as its text shows code and says of what."""
         output = _without_the_map(str(getattr(entry, "output", "") or ""))
         members = _members(output)
-        unread = False
-        for said, less in members.values() if members else (_listing(output),):
+        unread = code = False
+        for key, (said, less) in members.items() if members else (("", _listing(output)),):
             text = _read_text(said)
             if text.nothing:
                 continue
+            code = True
             if _instructions(text.at):
-                self.add_lines(entry.id, text.at, joined=True)
+                lines = text.at
+                if not _surely_instructions(lines):
+                    # Texts may read so too: nothing but the index says that code stands there.
+                    known = self.places.known
+                    lines = tuple(one for one in lines if self.places.of(one.address) in known)
+                if lines:
+                    text = text._replace(at=lines)
+                    self.add_lines(entry.id, lines, joined=True)
+                    self.add_instructions(entry.id, said, text, self._named_in_call(entry), less)
                 continue
             if "{" not in said or not text.starts or not holds_code(said):
                 unread = True
+                if text.body and holds_code(said):
+                    self._add_unnamed(entry, key, said, not (text.cut or less), text.starts)
+                elif holds_code(said):
+                    self.unfiled.add(entry.id)
                 continue
             # A text may hold several functions: the first body is of the name it starts with.
             named = [m["name"] for m in _SIGNATURE.finditer(_ASIDE.sub(" ", said))]
             starts = [at for name in dict.fromkeys(named) if (at := self._start(name)) is not None]
             first = self._start(text.starts)
-            if first is not None and text.body and not (text.cut or less) and len(starts) == 1:
+            whole = text.body and not (text.cut or less)
+            if first is None:
+                self._add_unnamed(entry, key, said, whole, text.starts)
+            self.add_bodies(first, entry.id, said, whole, text.cut or less)
+            if first is not None and whole and len(starts) == 1:
                 self.bodies.setdefault(first, {})[entry.id] = None
                 continue
             if first is not None:
@@ -300,6 +408,25 @@ class CodeShown:
         if unread:
             # No error, and in no form read here: it may show the function it was asked for.
             self.untold.update(self._named_in_call(entry))
+        if code:
+            self.asked.update(self._named_in_call(entry))
+
+    def _add_unnamed(
+        self, entry: Any, key: int | str, said: str, whole: bool, printed: str
+    ) -> None:
+        """A listing that names no function by an address: of the one its key in the answer
+        writes, or of the only one the call names.
+
+        ``printed`` is the name its signature has, if any. Where the index names that function
+        otherwise, the code is another's; where it does not name it, the code may be.
+        """
+        asked = [self.places.of(key)] if isinstance(key, int) else self._named_in_call(entry)
+        stated = self.places.index.name_at(asked[0]) if len(set(asked)) == 1 else ""
+        if len(set(asked)) != 1 or (printed and stated and _folded(printed) != _folded(stated)):
+            self.unfiled.add(entry.id)
+            return
+        other = printed if self._is_another(printed, asked[0]) else ""
+        self._file(asked[0], ListedText(entry.id, said, whole and not other, False, named=other))
 
     def _named_in_call(self, entry: Any) -> list[int]:
         """The starts of the functions whose addresses the arguments of a call write."""
@@ -315,12 +442,47 @@ class CodeShown:
         return None if found is None else self.places.of(found)
 
 
-# What an operand holds and prose does not: a number, a bracket, a sign, a register's name.
+def _folded(name: str) -> str:
+    """A name as two tools' spellings of it are compared: its letters and digits alone."""
+    return re.sub(r"[\W_]+", "", name).lower()
+
+
+def _bodies(said: str) -> list[tuple[str, bool]]:
+    """The functions whose bodies a decompiled text opens, in order, by the name each signature
+    prints (``""`` for none), and whether the body is closed. ``said`` is without its comments."""
+    found: list[tuple[str, bool]] = []
+    depth = behind = 0
+    for brace in re.finditer(r"[{}]", said):
+        if brace.group() == "{":
+            if not depth:
+                signature = printed_signature(said[behind : brace.start()].rpartition(";")[2])
+                found.append((signature["name"] if signature is not None else "", False))
+            depth += 1
+        elif depth:
+            depth -= 1
+            if not depth:
+                found[-1] = (found[-1][0], True)
+                behind = brace.end()
+    return found
+
+
+# What an operand holds and prose does not: a number, a bracket, a sign that opens no field of a
+# format text (``%s``), a register's name.
+_REGISTER = r"[re]?(?:[abcd]x|[sd]i|[sb]p)|[abcd][lh]|r\d{1,2}[dwb]?|[xw]\d{1,2}|sp|lr|pc"
+_CAPITALS = r"[RE]?(?:[ABCD]X|[SD]I|[SB]P)|[ABCD][LH]|R\d{1,2}[DWB]?|[XW]\d{1,2}|SP|LR|PC"
 _OPERAND = re.compile(
-    r"\b0[xX][0-9A-Fa-f]|[\[\]#%$]|\b(?:[re]?(?:[abcd]x|[sd]i|[sb]p)|[abcd][lh]|r\d{1,2}[dwb]?|"
-    r"[xw]\d{1,2}|sp|lr|pc)\b"
+    r"\b0[xX][0-9A-Fa-f]|[\[\]#$]|%(?![-+ .\d]|(?:ll?|hh?|z)?[A-Za-z]\b|$)|"
+    rf"\b(?:{_REGISTER})\b"
 )
 _MNEMONIC = re.compile(r"\.?[A-Za-z][\w.]{1,11}(?:\s|$)")
+# Registers in capitals, which are words too (``PC``): only behind a mnemonic in capitals.
+_CAPITAL_OPERAND = re.compile(rf"\.?[A-Z][A-Z0-9.]*\s.*?\b(?:{_CAPITALS})\b")
+# Two operands with a comma between them, behind a mnemonic.
+_TWO_OPERANDS = re.compile(r"\.?[A-Za-z][\w.]*[ \t]+[^\s,]+(?:[ \t]+[^\s,]+){0,3},[ \t]*\S")
+
+
+def _has_operand(text: str) -> bool:
+    return _OPERAND.search(text) is not None or _CAPITAL_OPERAND.match(text) is not None
 
 
 def _instructions(lines: Sequence[ListedLine]) -> bool:
@@ -328,8 +490,24 @@ def _instructions(lines: Sequence[ListedLine]) -> bool:
     but a few begins with one short word, and half of them have an operand."""
     held = [line for line in lines if not line.data]
     words = sum(1 for line in held if _MNEMONIC.match(line.text))
-    operands = sum(1 for line in held if _OPERAND.search(line.text))
+    operands = sum(1 for line in held if _has_operand(line.text))
     return len(held) > 1 and 10 * words >= 9 * len(held) and 2 * operands >= len(held)
+
+
+def _surely_instructions(lines: Sequence[ListedLine]) -> bool:
+    """Whether more than one sign says that lines read as instructions are some, and no texts:
+    they run on from each other, show their bytes, have two operands, or one leaves."""
+    held = [line for line in lines if not line.data]
+    at = sorted(line.address for line in held)
+    near = sum(1 for a, b in zip(at, at[1:], strict=False) if b - a <= _INSTRUCTION_BYTES)
+    pairs = sum(1 for one in held if _TWO_OPERANDS.match(one.text) and _has_operand(one.text))
+    signs = (
+        10 * near >= 9 * (len(at) - 1),
+        2 * sum(1 for line in held if line.size) >= len(held),
+        2 * pairs >= len(held),
+        any(map(_leaves, held)),
+    )
+    return sum(signs) > 1
 
 
 @dataclass(frozen=True)
@@ -413,6 +591,37 @@ class _Places:
         held = self.index.functions.get(start)
         inside = held is not None and at < start + held.size
         return start if inside or (self.whole_table and after < len(self.starts)) else at
+
+    def shown_in(
+        self, lines: Iterable[ListedLine], asked: Iterable[int] = ()
+    ) -> dict[int, list[ListedLine]]:
+        """The functions whose instructions ``lines`` are, each with its own of them.
+
+        A line far from every other is one only where it reads as an instruction: a heading may
+        be led by a number (``4549: entry0 ();``). Where the index knows none of the functions,
+        all is of the address ``asked`` for if a line stands there, else of the first one.
+        """
+        held = {self.virtual(line.address): line for line in lines if not line.data}
+        if not held:
+            return {}
+        order = sorted(held)
+        near = [b - a <= _INSTRUCTION_BYTES for a, b in zip(order, order[1:], strict=False)]
+        read = [
+            at
+            for at, before, after in zip(order, [False, *near], [*near, False], strict=True)
+            if before or after or _leaves(held[at]) or _has_operand(held[at].text)
+        ]
+        found: dict[int, list[ListedLine]] = {}
+        for at in read:
+            if (start := self.of(at)) in self.known:
+                found.setdefault(start, []).append(held[at])
+        there = next((at for one in asked if (at := self.virtual(one)) in held), None)
+        if there is None and not found:
+            there = (read or order)[0]
+        if there is not None and self.of(there) not in found:
+            rest = [at for at in read if self.of(at) not in found]
+            found[self.of(there)] = [held[at] for at in sorted({there, *rest})]
+        return found
 
 
 def _address_given(entry: Any) -> int | None:
@@ -895,6 +1104,13 @@ def functions_listed(
             full = text is not None and page.filled(text)
             if address is None or in_range:
                 shown.add(entry_id, address, lines, full)
+                if shows is not None and text is not None and said:
+                    # A range may run through several functions.
+                    filed = (in_range or _instructions(text.at)) and shows.add_instructions(
+                        entry_id, said, text, [] if address is None else [address], None
+                    )
+                    if not filed and holds_code(said):
+                        shows.unfiled.add(entry_id)
                 continue
             at = places.of(address)
             if text is None or said is None:
@@ -905,9 +1121,16 @@ def functions_listed(
                     tool = str(getattr(entry, "tool", "") or "")
                     held = shown.pages.setdefault((at, tool), [])
                     held.append((page.start, said, full, disassembled, entry_id))
-            if shows is not None and text is not None and said is not None and not disassembled:
+            if shows is not None and text is not None and said is not None:
                 # A name the index has elsewhere is of that function, whatever was asked for.
-                of = places.named.get(printed) or at
+                of = at if disassembled else places.named.get(printed) or at
+                if disassembled:
+                    shows.add_function(entry_id, said, text, address, proved)
+                else:
+                    shows.add_bodies(
+                        places.of(of), entry_id, said, proved, part, page.start or 0, printed
+                    )
+            if shows is not None and text is not None and said is not None and not disassembled:
                 if proved:
                     shows.bodies.setdefault(places.of(of), {})[entry_id] = None
                 elif printed and holds_code(said):
@@ -917,11 +1140,17 @@ def functions_listed(
             if disassembled or not proved:
                 # A disassembly may run on through a function behind this one.
                 shown.add(entry_id, address, lines, full)
-    for start in shown.covered():
+    covered = shown.covered()
+    for start in covered:
         whole.setdefault(start, {})
     if shows is not None:
+        for start in covered:
+            listing = {p.entry for p in shows.texts.get(start, ()) if p.disassembled}
+            if listing.issuperset(shown.of.get(start, ())):
+                shows.together[start] = dict(shown.of.get(start, {}))
         for start, paged in shown.paged():
             shows.bodies.setdefault(start, {}).update(dict.fromkeys(paged))
+            shows.together[start] = dict.fromkeys(paged)
     return Listed(
         {at: tuple({**ids, **shown.of.get(at, {})}) for at, ids in whole.items()},
         {at: tuple(ids) for at, ids in shown.of.items() if at not in whole},

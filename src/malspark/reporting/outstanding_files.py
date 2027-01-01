@@ -40,8 +40,13 @@ LEFT_OUT = "{count} more such {files} not listed here; the first of them is in {
 LEFT_OUT_UNLISTED = "{count} more such {files} not listed here."
 
 
+def folder_of(path: str) -> str:
+    """The folder a path names its file in, as it is written, ``""`` for none."""
+    return path[: max(path.rfind("\\"), path.rfind("/"), 0)]
+
+
 def _folder(path: str) -> str:
-    return path.replace("/", "\\").rpartition("\\")[0].lower()
+    return folder_of(path).replace("/", "\\").lower()
 
 
 def _names_in_code(entries: Iterable[Any]) -> frozenset[str]:
