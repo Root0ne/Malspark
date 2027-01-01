@@ -72,6 +72,26 @@ def _index(**more: Any) -> LedgerEntry:
     )
 
 
+def _handed(item: Any) -> LedgerEntry:
+    """An index where two functions each hand ``net``, ``item`` and ``share`` to a call."""
+    return _index(
+        rows=[
+            {
+                "function": hex(at),
+                "plain_strings": [
+                    {"at": hex(SHARE), "text": "net"},
+                    {"at": hex(COPY), "text": "share"},
+                ],
+                "text_lists": [
+                    {"at": hex(at + 4), "callee": hex(HELPER), "items": ["net", item, "share"]}
+                ],
+                "callees": [hex(HELPER)],
+            }
+            for at in (MAIN, SPREAD)
+        ]
+    )
+
+
 def _code(at: int, body: str = "  return;\n") -> str:
     return f"\nvoid FUN_{at:x}(void)\n\n{{\n{body}}}\n"
 
@@ -582,22 +602,39 @@ class TestTheMaterial:
         # One the index has no call to from here is still said beside the listing.
         assert f"{hex(HELPER)} rt.start" in text[: text.index(f"FUNCTION {hex(SPREAD)}")]
 
-    def test_a_sentence_on_the_marks_stands_once(self) -> None:
-        rows = [
-            {
-                "function": hex(at),
-                "text_lists": [
-                    {"at": hex(at + 4), "callee": hex(HELPER), "items": ["net", None, "share"]}
-                ],
-            }
-            for at in (MAIN, SPREAD)
-        ]
-        source = _source(_index(rows=rows), _single(3, MAIN), _single(4, SPREAD))
+    def test_a_sentence_on_the_numbers_of_values_stands_once(self) -> None:
+        source = _source(_handed(None), _single(3, MAIN), _single(4, SPREAD))
 
         text = source.material([MAIN, SPREAD]).text
 
         assert text.count(MADE_SAID) == 1
-        assert text.count("net <set at run time> share") == 2
+        assert text.count("`net {1} share`") == 2
+        assert MADE_SAID not in _source(_index(), _single(3, MAIN)).material([MAIN]).text
+
+    def test_a_value_of_a_call_says_where_it_comes_from_before_the_call(self) -> None:
+        host = {"value": 1, "made_by": hex(HELPER), "made_from": ["%s.bat", {"value": 2}]}
+        source = _source(_handed(host), _single(3, MAIN))
+
+        text, offered = source.material([MAIN]).text, source.offer().functions
+
+        origin = (
+            f'Values set at run time: {{1}}: what {hex(HELPER)} rt.start gives back, given "%s.bat"'
+        )
+        for said, first in (text, origin), (offered, "`net {1} share`"):
+            assert origin in said and "`net {1} share`" in said
+            assert said.index(first) == min(said.index(origin), said.index("`net {1} share`"))
+
+    def test_a_value_the_note_on_the_listing_has_is_not_said_again(self) -> None:
+        host = {"value": 1, "handed_in": "argument 1"}
+        stores = f"  v1 = &DAT_{SHARE:08x};\n  v2 = &DAT_{COPY:08x};\n"
+        body = f"{stores}  FUN_{HELPER:08x}(&v1, 3, 3);\n"
+        source = _source(_handed(host), _single(3, MAIN, body))
+
+        text = source.material([MAIN]).text
+
+        assert text.count("`net {1} share`") == 1
+        assert text.count("{1}: an argument of this function") == 1
+        assert text.count(MADE_SAID) == 1
 
 
 class TestTheRun:
