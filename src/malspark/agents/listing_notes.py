@@ -138,6 +138,8 @@ _CALLED_TEXT_CHARS = 80
 _CALLED_IMPORTS = 3
 # How much of a text that stands in a call above is repeated beside its address.
 _HANDED_TEXT_CHARS = 32
+# How many of the calls of one listing that never return are named; the rest are counted.
+_ENDS = 12
 # The characters of a note kept for the sentence that names what it leaves out.
 _LEFT_OUT_ROOM = 320
 # How much of a text a listing shows where it shows the text.
@@ -217,6 +219,12 @@ OFFSETS = (
 )
 NOT_SHOWN = " Not shown here, and so not absent: {named}; {served}."
 SAID_BEFORE = " Said beside an earlier answer above: {named}."
+# The calls of a listing that never return, and the same again.
+ENDS = (
+    "Calls in this listing that never return, as [{entry}] states: {named}. What stands directly "
+    "behind one of them in the same block is not reached from it, though the listing runs on."
+)
+ENDS_AGAIN = "Calls here that never return ([{entry}]): {named}."
 
 
 def _plain(text: str) -> str:
@@ -619,6 +627,37 @@ def _unread_facts(
         and not (held.text_at(address) or held.table_at(address) or held.text_over(address))
         and not (held.function_at(address) or held.name_at(address))
     ]
+
+
+def _ends_named(
+    listing: str, addresses: Iterable[int], asked: Iterable[int], held: ProgramMap
+) -> str:
+    """The functions and imports a listing shows a call of and that never return to it.
+
+    Each is one the function asked for (with none, a function named in the listing) calls, as
+    the index states it, and the listing shows its address or its name. The program's own
+    functions come first.
+    """
+    if not (held.never_return or held.imports_never_return):
+        return ""
+    named = set(asked) or set(addresses)
+    callees = {c for a in named for c in held.calls.get(a, ()) if c != a and c in held.never_return}
+    imports = {
+        n for a in named for n in held.imports_of.get(a, ()) if n in held.imports_never_return
+    }
+    if not (callees or imports):
+        return ""
+    shown_at = set(addresses)
+    shown = _Shown(listing, (), {*imports, *map(held.name_at, callees)} - {""})
+    found = [
+        f"{hex(a)} {_function_words(held.name_at(a), _is_own(held, a))}".rstrip()
+        for a in sorted(callees, key=lambda a: (not _is_own(held, a), a))
+        if a in shown_at or shown.name(held.name_at(a))
+    ]
+    found += [name for name in sorted(imports) if shown.name(name)]
+    if more := len(found[_ENDS:]):
+        found[_ENDS:] = [f"{more} more"]
+    return ", ".join(found)
 
 
 def _number_facts(listing: str) -> list[_Fact]:
@@ -1985,6 +2024,7 @@ class ListingNotes:
         sure = _surely_the_sample(entry, self._calls, self._sample(), held, offered, self._read)
         offsets = False
         found: list[_Fact] = []
+        ends = ""
         if getattr(entry, "ok", True) and is_a_listing(entry, plain):
             addresses, offsets = _addresses(entry, plain, held, offered)
             found = _list_facts(plain, addresses, asked, held)
@@ -1992,6 +2032,7 @@ class ListingNotes:
             found += _number_facts(plain)
             found += _facts(plain, addresses, held, asked)
             found += _unread_facts(plain, addresses, held, offsets)
+            ends = _ends_named(plain, addresses, asked, held)
         if apart and not offsets:
             found = [f for f in found if f.part != "function" or f.address not in apart]
         named = {f.address for f in found if f.part == "function"}
@@ -2003,7 +2044,7 @@ class ListingNotes:
             sought, unread, outcome, imported = self._not_found(
                 entry, text, plain, held, offered, sure
             )
-        if not (found or questions or sought or imported) or not sure(entry):
+        if not (found or ends or questions or sought or imported) or not sure(entry):
             return ""
         with self._lock:
             cleared = self._cleared()
@@ -2063,6 +2104,11 @@ class ListingNotes:
                 if note:
                     notes.append(note)
                     again = True
+            if ends:
+                # Beside the limit, so it takes the place of nothing else.
+                form = ENDS_AGAIN if ("ends", "") in self._told else ENDS
+                notes.append(form.format(entry=held.entry, named=ends))
+                self._told.add(("ends", ""))
             if questions or sought:
                 self._above += " ".join(notes) + "\n"
             self._introduced = held.entry if again else ""

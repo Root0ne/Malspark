@@ -385,6 +385,8 @@ class Image:
     function_starts: list[int] = field(default_factory=list)
     function_ends: list[int] = field(default_factory=list)
     function_owners: list[int | None] = field(default_factory=list)
+    # The begins of the ranges whose unwind data names a handler, or cannot be read.
+    handled_ranges: frozenset[int] = frozenset()
     # Function starts handed in from another tool's list, for an image with no
     # table of its own; only starts, so the nearest one before an address is
     # what is stated, and said to be.
@@ -981,8 +983,18 @@ def parse(data: bytes) -> Image:
 # UNW_FLAG_CHAININFO: the unwind data ends in the RUNTIME_FUNCTION of the entry
 # this one continues.
 _CHAININFO = 0x4
+# UNW_FLAG_EHANDLER and UNW_FLAG_UHANDLER: the unwind data names a handler.
+_HANDLERS = 0x3
 # How many links a chain is followed through before it is called unfollowable.
 _CHAIN_DEPTH = 32
+
+
+def _names_a_handler(image: Image, unwind: int) -> bool:
+    """Whether an unwind record names an exception or a termination handler, or is not read."""
+    offset = image.offset_of_rva(unwind)
+    if offset is None or offset >= len(image.data):
+        return True
+    return bool((image.data[offset] >> 3) & _HANDLERS)
 
 
 def _chained_to(image: Image, unwind: int) -> tuple[int, int] | None:
@@ -1043,6 +1055,9 @@ def _read_function_table(image: Image, rva: int, size: int) -> None:
     image.function_ends = [ranges[start][0] for start in starts]
     links: dict[int, tuple[int, int] | None] = {}
     image.function_owners = [_owner(image, start, ranges[start][1], links) for start in starts]
+    image.handled_ranges = frozenset(
+        start for start in starts if _names_a_handler(image, ranges[start][1])
+    )
 
 
 class _Records(Sequence[tuple[int, int, int, int]]):

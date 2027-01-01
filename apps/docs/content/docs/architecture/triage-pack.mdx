@@ -401,6 +401,16 @@ Each row holds, with the entry id that states each cell:
   function keeps "called by 0", and the row line says the start beside it. The
   answer lists both relations whole under `thread_starts` and
   `addresses_taken`; a row that has neither reads without them.
+- the functions that never return to their caller (`functions_that_never_return`)
+  and the imports called that never do (`imports_that_never_return`). Two things
+  are known from the start: a closed list of system and run-time imports, each
+  bound to the libraries that export it, and the names of such functions in the
+  file's own function table. From them a function is one where every path from its
+  entry ends in a call or a jump to such a function, a fast fail or a loop without
+  an end, until no new one is found. Where the code leaves a doubt (an exception
+  handler, a deferred call, a jump through a register, code not decoded, a return
+  no branch leads to, another stack) nothing is said, so a function missing here may
+  still never return.
 
 A place is inside a function when an instruction the decoder read there
 covers it, or else when the exception directory's range holds it. A place no

@@ -1541,3 +1541,59 @@ def test_data_the_index_reads_no_text_at_is_named() -> None:
     # Only beside the program's own code, and not where rows were left out of the entry.
     assert "has read no table" not in note(False)
     assert "has read no table" not in note(True, left_out={"rows": 3})
+
+
+_ENDS_C = """void FUN_00401000(void)
+{
+  if (DAT_00403000 == 0) {
+    FUN_00402000(1);
+    FUN_00402100();
+  }
+  ExitProcess(2);
+  FUN_00402200();
+}
+"""
+
+
+def _ending_index(**changes: Any) -> LedgerEntry:
+    row = {
+        "function": "0x401000",
+        "offset": "0x1000",
+        "direct": 1,
+        "imports": [{"name": "ExitProcess"}],
+        "callees": ["0x402000", "0x402100", "0x402200"],
+    }
+    data: dict[str, Any] = {
+        "rows": [row],
+        "own_functions": {},
+        "function_names": {"0x402000": "os.Exit"},
+        "functions_that_never_return": ["0x402000", "0x405000"],
+        "imports_that_never_return": ["ExitProcess", "abort"],
+    }
+    return _index(**{**data, **changes})
+
+
+class TestTheCallsThatNeverReturn:
+    def test_they_are_named_and_what_stands_behind_them(self) -> None:
+        note = _note(_ENDS_C, index=_ending_index(), address="0x401000")
+        assert (
+            "Calls in this listing that never return, as [ev_0024] states: 0x402000 os.Exit, "
+            "ExitProcess. What stands directly behind one of them in the same block is not "
+            "reached from it, though the listing runs on."
+        ) in note
+        assert "abort" not in note and "0x405000" not in note
+
+    def test_the_second_listing_says_it_short(self) -> None:
+        notes = _notes(_ending_index())
+        notes.note(_listing(address="0x401000"), _ENDS_C)
+        again = notes.note(_listing(address="0x401000"), _ENDS_C)
+        assert "Calls here that never return ([ev_0024]): 0x402000 os.Exit, ExitProcess." in again
+        assert "the listing runs on" not in again
+
+    def test_nothing_is_said_where_the_index_states_none(self) -> None:
+        stated_none = _ending_index(functions_that_never_return=[], imports_that_never_return=[])
+        assert "never return" not in _note(_ENDS_C, index=stated_none, address="0x401000")
+
+    def test_a_listing_that_shows_no_such_call(self) -> None:
+        shown = "void FUN_00401000(void)\n{\n  FUN_00402200();\n}\n"
+        assert "never return" not in _note(shown, index=_ending_index(), address="0x401000")

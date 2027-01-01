@@ -100,6 +100,9 @@ What it states, and nothing else:
   outside the table, where a store of any width makes it name nothing. On x86
   a 32-bit counter is a pointer's width, so a counter stored beside an x86
   table makes it name nothing.
+* **The functions and imports that never return** (``functions_that_never_return``,
+  ``imports_that_never_return``), where the code leaves no doubt of it
+  (``tools.no_return``).
 * **Callers and callees**, and the **indirect artefacts**: how many of its
   direct callees hold artefacts of their own, and how many those are, each
   callee's own distinct count added. One call deep and added per callee, so
@@ -166,6 +169,7 @@ from malspark.tools.data_texts import (
     DataTexts,
     TextArray,
 )
+from malspark.tools.no_return import Routine, import_never_returns, is_a_return, never_return
 from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
 from malspark.utils.answer_fields import cells as _cells_at
@@ -252,6 +256,8 @@ class _Function:
     takes_frame: bool = False
     # How many bytes of arguments it takes off the stack where it returns.
     pops: int = 0
+    # Whether a return was read in it.
+    returns: bool = False
     lists: FunctionLists | None = None
     # The bytes of the instructions read in it, padding interrupts left out.
     size: int = 0
@@ -295,6 +301,8 @@ class _Graph:
     lists_unread: list[int] = field(default_factory=list)
     # The places after padding were not all looked at.
     padding_cut: bool = False
+    # The functions that never return (``tools.no_return``).
+    never_return: set[int] = field(default_factory=set)
 
 
 # -- reading the code -------------------------------------------------------
@@ -624,7 +632,46 @@ class _Reader:
                 self._read_queued(len(self.queue) - 1)
         self._read_left_out(first)
         self._read_lists()
+        self._read_ends()
         return self.graph
+
+    def _read_ends(self) -> None:
+        """Read which functions never return (``tools.no_return``)."""
+        names = (
+            {}
+            if self.table is None
+            else dict(zip(self.table.starts, self.table.names, strict=True))
+        )
+        handled = self.image.handled_ranges
+        routines = {
+            start: Routine(
+                start,
+                function.callees,
+                function.imports,
+                tuple(self.ranges_of.get(start, ())),
+                function.returns,
+                function.undecoded
+                or function.shared
+                or any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                names.get(start, ""),
+            )
+            for start, function in self.graph.functions.items()
+        }
+
+        def jumps_to(code: Code, at: int, rva: int, ins: Instruction) -> str:
+            if _through_slot(code, at, self.image.is64, jump=True) != ("memory", 0):
+                return ""
+            slot = self._slot_of(code, at, rva, ins)
+            return self.imports[slot] if slot in self.imports else ""
+
+        self.graph.never_return = never_return(
+            self.image,
+            routines,
+            self._section,
+            self._callee,
+            jumps_to,
+            own_table=self.table is not None,
+        )
 
     def _read_lists(self) -> None:
         """Read the lists of texts each function hands to a call, once every branch is known."""
@@ -818,6 +865,7 @@ class _Reader:
             return
         if code[at] != 0xCC:
             function.size += ins.length
+        function.returns |= ins.kind == "stop" and is_a_return(code, at, self.image.is64)
         if code[at] == 0xC2:
             function.pops = int.from_bytes(code[at + 1 : at + 3], "little")
         if function.spans and function.spans[-1][1] == rva:
@@ -1989,6 +2037,12 @@ def index_image(
     data["ambiguous_slots"] = {
         hex(base + slot): names for slot, names in sorted(ambiguous.items()) if slot in called
     }
+    if graph.never_return:
+        data[NEVER_RETURN] = [hex(base + start) for start in sorted(graph.never_return)]
+    called_imports = {name for f in graph.functions.values() for name in f.imports}
+    going_on = {_short_import(n) for n in called_imports if not import_never_returns(n)}
+    if ending := {_short_import(n) for n in called_imports if import_never_returns(n)} - going_on:
+        data[IMPORTS_NEVER_RETURN] = sorted(ending)
     # The callees of every function that is no row, so the call graph is whole.
     data["other_callees"] = {
         hex(base + start): [hex(base + c) for c in sorted(function.callees)]
@@ -2709,6 +2763,9 @@ CALLS_UNNAMED = "calls_unnamed"
 # have an owner the file does not state.
 NAMED_BY = "named_by"
 OWN_FUNCTIONS = "own_functions"
+# The functions from which no call comes back (``tools.no_return``).
+NEVER_RETURN = "functions_that_never_return"
+IMPORTS_NEVER_RETURN = "imports_that_never_return"
 OWNERLESS = "functions_without_owner"
 # The packages of those functions: whose a function is follows from its package.
 OWNERLESS_PACKAGES = "packages_without_owner"
