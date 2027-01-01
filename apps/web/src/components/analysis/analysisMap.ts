@@ -85,6 +85,7 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   rule_standings: ["export"],
   question_answers: ["overview#questions"],
   verdict_grounds: ["export"],
+  subject_sections: ["export"],
 };
 
 /** Where each field of the report record around it is drawn. */

@@ -1817,6 +1817,10 @@ class TechnicalSubsection(BaseModel):
     evidence_refs: list[str] = Field(default_factory=list)
 
 
+def _without_text(sub: TechnicalSubsection | None) -> bool:
+    return sub is None or not sub.body.strip()
+
+
 class FlowStep(BaseModel):
     """One step of what the sample does from its entry point to steady state.
 
@@ -2003,6 +2007,39 @@ class TechnicalAnalysis(BaseModel):
     technique_procedures: list[TechniqueProcedure] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # How the sample reaches other machines, and what it does to the data and the services.
+    # Left out of the dump while there is no text, as the fields above.
+    lateral_movement: TechnicalSubsection | None = Field(default=None, exclude_if=_without_text)
+    impact: TechnicalSubsection | None = Field(default=None, exclude_if=_without_text)
+
+
+class SubjectStep(BaseModel):
+    """One step of a section on lateral movement or impact, as its writer gave it: where it
+    takes effect, and whether a run shows it or the code alone."""
+
+    model_config = _STRICT_CONFIG
+
+    text: str
+    where: Literal["this machine", "another machine"]
+    seen: Literal["run", "code"]
+
+
+class SubjectSection(BaseModel):
+    """What stands behind the text of one of these sections (``TechnicalAnalysis``).
+
+    ``open`` is what its writer could not establish: the bundle lists it, no report states it.
+    ``shown`` and ``left_out`` name the functions and entries the writer was given and those
+    there was no room for; ``not_offered`` counts those never offered for it.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    section: Literal["lateral_movement", "impact"]
+    steps: list[SubjectStep] = Field(default_factory=list)
+    open: list[str] = Field(default_factory=list)
+    shown: list[str] = Field(default_factory=list)
+    left_out: list[str] = Field(default_factory=list)
+    not_offered: int = 0
 
 
 class InventoryCall(BaseModel):
@@ -3472,6 +3509,11 @@ class MalwareReport(BaseModel):
     tlp: TLPLevel = "CLEAR"
     intro_background: str = ""
     technical_analysis: TechnicalAnalysis | None = None
+    # Beside the technical analysis, not in it: every text in there counts as told to the
+    # reader (``claim_coverage``), and what a writer left open is not.
+    subject_sections: list[SubjectSection] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     c2_channels: list[C2Channel] = Field(default_factory=list)
     # Written by no code now; a stored report keeps its sophistication rating.
     conclusion: Conclusion | None = None

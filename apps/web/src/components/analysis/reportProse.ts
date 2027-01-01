@@ -209,9 +209,11 @@ const PROSE_SUBSECTIONS: Array<[keyof NonNullable<MalwareReport["technical_analy
   ["packing_obfuscation", "Packing and obfuscation"],
   ["string_resolution", "String resolution"],
   ["discovery", "Discovery"],
+  ["lateral_movement", "Lateral movement"],
   ["persistence_detail", "Persistence detail"],
   ["message_packet_structure", "Message and packet structure"],
   ["evasion_antiforensics", "Evasion and anti-forensics"],
+  ["impact", "Impact"],
 ];
 
 function said(value: unknown): string {

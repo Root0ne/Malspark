@@ -2564,7 +2564,7 @@ def _composer(run: _Run, built: _Built) -> dict[str, Any]:
         "cli_flags": c._CliFlagsOut,
         "ransom_note": RansomNote,
         "communications": c._C2Out,
-        **dict.fromkeys(c._PROSE_SECTIONS, c._ProseOut),
+        **dict.fromkeys((*c._PROSE_SECTIONS, *c.OWNED_SECTIONS), c._ProseOut),
         **pro.ANALYST_SECTIONS,
     }
     items = built.items
@@ -2648,7 +2648,8 @@ def _composer(run: _Run, built: _Built) -> dict[str, Any]:
         "phrasing they held, which the round reads as the evidence's own term, is asked about "
         "here",
     )
-    for section in c.COMPOSED_SECTIONS:
+    for section in c.REPORT_SECTIONS:
+        owned = section in c.OWNED_SECTIONS
         schema = schemas.get(section)
         if schema is None:
             run.name(f"composer {section}", "this replay does not know the section's schema")
@@ -2659,9 +2660,15 @@ def _composer(run: _Run, built: _Built) -> dict[str, Any]:
             place, key = f"technical_analysis.{section}", None
         value = _stored_at(stored, place)
         if not value:
-            not_written.append(section)
+            # The composer is not asked for an owned section, so its absence is no gap.
+            if not owned:
+                not_written.append(section)
             continue
-        if section in c._PROSE_SECTIONS or schema in (pro.ConclusionOut, pro.LimitationsOut):
+        if (
+            owned
+            or section in c._PROSE_SECTIONS
+            or schema in (pro.ConclusionOut, pro.LimitationsOut)
+        ):
             payload: Any = {
                 "body": str(value.get("body") or ""),
                 "evidence_refs": list(value.get("evidence_refs") or []),
@@ -2672,11 +2679,15 @@ def _composer(run: _Run, built: _Built) -> dict[str, Any]:
             payload = {key: value}
         prose = c._PROSE_FIELDS.get(schema, ())
         with v.answer_of(schema):
+            capability = v.section_capability_violations(payload, grounding)
+            if owned:
+                # It states its capability from the code, with or without a claim.
+                capability = [f for f in capability if f.code != v.UNGROUNDED_CAPABILITY_CODE]
             found = [
                 *v.schema_violations(
                     schema, payload, code="composer.schema", answer=json.dumps(payload)
                 ),
-                *v.section_capability_violations(payload, grounding),
+                *capability,
                 *v.citation_violations(payload, citable, prose=prose, items=items, records=True),
                 *v.wrong_entry_citations(payload, entries, prose=prose),
                 *v.echoed_argument_citations(payload, entries, prose=prose),

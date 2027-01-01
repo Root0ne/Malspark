@@ -517,7 +517,14 @@ def test_no_heading_of_a_benign_report_names_a_malicious_purpose(layout: str) ->
     def _text(verdict: str) -> str:
         said = {
             name: TechnicalSubsection(title=name, body="It reads the file. [ev_0003]")
-            for name in ("packing_obfuscation", "persistence_detail", "discovery", "payloads")
+            for name in (
+                "packing_obfuscation",
+                "persistence_detail",
+                "discovery",
+                "payloads",
+                "lateral_movement",
+                "impact",
+            )
         }
         analysis = TechnicalAnalysis(**said)
         return MarkdownRenderer(layout=layout).render(

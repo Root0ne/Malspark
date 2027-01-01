@@ -27,7 +27,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from malspark.reporting.models import MalwareReport, UnnamedStatement, VerdictGround
+from malspark.reporting.models import (
+    MalwareReport,
+    SubjectSection,
+    UnnamedStatement,
+    VerdictGround,
+)
 from malspark.reporting.renderers.analyst import (
     SIGNALS_TITLE,
     CitationNote,
@@ -40,9 +45,13 @@ from malspark.reporting.renderers.markdown import (
     _PIPE,
     ASSESSED,
     MEASURED,
+    OWNED_TITLES,
+    REPORT_MODEL,
+    SECTION_5_PROSE,
     _appendix_heading,
     _inline_safe,
     _item,
+    _prose_item,
     _shown_by,
     heading_under,
     report_title,
@@ -59,6 +68,7 @@ if TYPE_CHECKING:
 FORMAT = "malspark-evidence-bundle/1"
 NOTES_TITLE = "Notes cited by the analyst report"
 LOOKS_TITLE = "What an analyst's answer left open"
+SUBJECTS_OPEN_TITLE = "What the writers of lateral movement and impact left open"
 
 # The analyst report's sections, by the key a note records, as its headings
 # name them.
@@ -78,6 +88,9 @@ SECTION_TITLES: dict[str, str] = {
     "limitations": "Limitations",
     "appendix": "Appendix",
 }
+
+# The heading of each section ``SubjectSection`` names.
+_SUBJECT_TITLES = {SECTION_5_PROSE[number][0]: title for number, title in OWNED_TITLES.items()}
 
 _H2 = re.compile(r"^## ", re.MULTILINE)
 _HEADING_TITLE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+" + _PIPE + r"Appendix [A-Z]\.\s+)")
@@ -118,7 +131,7 @@ def bundle_sections(
     )
     if looks := open_looks_records(report):
         out.append(renderer._safe_section("bundle_open_looks", lambda: _looks_section(looks)))
-    letters = iter("GHI" if looks else "FGHI")
+    letters = iter("GHIJ" if looks else "FGHIJ")
     if report.verdict_grounds is not None or _grounds_unanswered(report):
         at = next(letters)
         out.append(
@@ -140,7 +153,34 @@ def bundle_sections(
                 "bundle_unnamed_statements", lambda: _unnamed_section(report, ctx, letter)
             )
         )
+        letter = next(letters)
+    if any(_open_of(row) for row in report.subject_sections):
+        out.append(
+            renderer._safe_section(
+                "bundle_subjects_open", lambda: _subjects_open_section(report, ctx, letter)
+            )
+        )
     return out
+
+
+def _open_of(row: SubjectSection) -> list[str]:
+    return [said for said in row.open if said.strip()]
+
+
+def _subjects_open_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
+    """What the writers of the sections on lateral movement and impact could not establish."""
+    lines = [
+        _appendix_heading(letter, SUBJECTS_OPEN_TITLE, REPORT_MODEL),
+        "",
+        "_Each writer set these apart from its text. They are no findings: what a writer calls "
+        "open may stand in an entry it was not given._",
+    ]
+    for row in report.subject_sections:
+        if said := _open_of(row):
+            title = heading_under(_SUBJECT_TITLES[row.section], report)
+            lines.extend(["", f"**{title}:**", ""])
+            lines.extend(_prose_item(ctx.line(one)) for one in said)
+    return "\n".join(lines)
 
 
 # The groups of the list, the findings first.

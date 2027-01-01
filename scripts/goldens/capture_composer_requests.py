@@ -59,6 +59,8 @@ PROSE = (
     "evasion_antiforensics",
     "command_and_control",
     "payloads",
+    "lateral_movement",
+    "impact",
 )
 
 
