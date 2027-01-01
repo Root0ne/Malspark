@@ -4,18 +4,22 @@ Its tokens carry the issuer and audience that release minted under, its
 refresh cookie has the previous name, and a grace record it wrote holds a
 fingerprint under its label. Each is read while the deployment keeps the
 shipped defaults; nothing else about the token is relaxed.
+
+Tokens are minted and read here on one day inside the window the previous
+labels are read in, whatever day the tests run on.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from unittest.mock import AsyncMock, MagicMock
 
 import jwt as pyjwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jwt import api_jwt
 
 from app.api.v1 import auth as auth_module
 from app.api.v1.auth import PREVIOUS_REFRESH_COOKIE, REFRESH_COOKIE, router
@@ -25,6 +29,21 @@ from app.database import get_db
 from malspark.core.previous_name import PREVIOUS_NAME
 
 
+class _Clock(datetime):
+    """What the token library reads the time from: it stands at ``moment``."""
+
+    moment = datetime(2026, 12, 1, tzinfo=UTC)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        return cls.moment.astimezone(tz)
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_jwt, "datetime", _Clock)
+
+
 def _token(
     issuer: str,
     audience: str,
@@ -32,15 +51,16 @@ def _token(
     minted: datetime | None = None,
     with_iat: bool = True,
 ) -> str:
+    now = _Clock.now(UTC)
     claims = {
         "sub": "someone",
         "type": "access",
-        "exp": datetime.now(UTC) + timedelta(hours=1),
+        "exp": int((now + timedelta(hours=1)).timestamp()),
         "iss": issuer,
         "aud": audience,
     }
     if with_iat:
-        claims["iat"] = minted or datetime.now(UTC)
+        claims["iat"] = int((minted or now).timestamp())
     return pyjwt.encode(
         claims,
         secret if secret is not None else auth_jwt._secret(),
@@ -75,18 +95,16 @@ def test_a_token_under_the_previous_labels_still_needs_the_secret(shipped_labels
 def test_the_previous_labels_are_read_only_for_a_token_minted_in_the_window(
     shipped_labels: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert auth_jwt.previous_labels_minted_before() == datetime(
-        2026, 11, 8, tzinfo=UTC
-    ) + timedelta(days=90)
-    now = datetime.now(UTC)
-    monkeypatch.setattr(auth_jwt, "previous_labels_minted_before", lambda: now - timedelta(hours=1))
+    end = datetime(2026, 11, 8, tzinfo=UTC) + timedelta(days=90)
+    assert auth_jwt.previous_labels_minted_before() == end
+    monkeypatch.setattr(_Clock, "moment", end)
     before = _token(
-        auth_jwt.PREVIOUS_ISSUER, auth_jwt.PREVIOUS_AUDIENCE, minted=now - timedelta(hours=2)
+        auth_jwt.PREVIOUS_ISSUER, auth_jwt.PREVIOUS_AUDIENCE, minted=end - timedelta(seconds=1)
     )
-    after = _token(auth_jwt.PREVIOUS_ISSUER, auth_jwt.PREVIOUS_AUDIENCE, minted=now)
+    at_the_end = _token(auth_jwt.PREVIOUS_ISSUER, auth_jwt.PREVIOUS_AUDIENCE, minted=end)
     unstamped = _token(auth_jwt.PREVIOUS_ISSUER, auth_jwt.PREVIOUS_AUDIENCE, with_iat=False)
     assert auth_jwt.decode_token(before)["sub"] == "someone"
-    assert auth_jwt.decode_token(after) is None
+    assert auth_jwt.decode_token(at_the_end) is None
     assert auth_jwt.decode_token(unstamped) is None
     # A token under the current labels is not bound by the window.
     assert auth_jwt.decode_token(_token(settings.jwt_issuer, settings.jwt_audience))["sub"]
