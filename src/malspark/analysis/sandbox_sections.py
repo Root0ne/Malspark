@@ -242,6 +242,8 @@ NO_LISTS = "no: the report holds none of {paths}"
 NO_LIST = "no: the report holds no `{path}`"
 NO_NORMALISED = "no: the {provider} report as normalised here carries no `{section}`"
 NO_PARTIAL = "no: the {provider} report, {how}, carries no `{section}`"
+# Said behind the ``no:`` of the files section where the dropped section holds files.
+DROPPED_STAND_IN = "; the files its sandbox kept stand under `dropped` ({count})"
 NO_PID_ROWS = "no: the `{section}` rows name no process"
 _NO_UNAVAILABLE_HEAD, _NO_UNAVAILABLE_TAIL = NO_UNAVAILABLE.split("{name}")
 
@@ -250,7 +252,7 @@ def listed_unavailable(no: str) -> bool:
     """Whether a section's ``no:`` sentence is :data:`NO_UNAVAILABLE`: the report lists the
     section as unavailable from its sandbox, rather than not carrying it."""
     text = str(no or "")
-    return text.startswith(_NO_UNAVAILABLE_HEAD) and text.endswith(_NO_UNAVAILABLE_TAIL)
+    return text.startswith(_NO_UNAVAILABLE_HEAD) and _NO_UNAVAILABLE_TAIL in text
 
 
 @dataclass(frozen=True)
@@ -414,6 +416,9 @@ class Sections:
         self._signature_index: dict[str, list[int]] | None = None
         for name in SECTION_PREFIXES:
             self.sections[name] = self._read(name)
+        files, dropped = self.sections["files"], self.sections["dropped"]
+        if files.no and (kept := _dropped_counts(dropped, normalised_by)[0]):
+            files.no += DROPPED_STAND_IN.format(count=f"{kept:,}")
 
     # -- reading ---------------------------------------------------------
 
@@ -1028,14 +1033,19 @@ def section_index(
     return answer
 
 
+def _dropped_counts(section: Section, normalised_by: Sequence[str] | None) -> tuple[int, int, int]:
+    """The dropped rows as files, memory regions and rows of the platform's launcher."""
+    rows = (row for part in section.parts for row in part.rows)
+    return dropped_split(rows, reading_of_run(normalised_by))
+
+
 def _dropped_kinds(section: Section, normalised_by: Sequence[str] | None) -> dict[str, int]:
     """How many of the dropped rows are the platform's launcher's, and of the rest memory regions.
 
     The split the dropped-files view makes, so both count one list alike;
     ``{}`` where every row is a written file, and the count of the items says all.
     """
-    rows = (row for part in section.parts for row in part.rows)
-    _files, regions, launcher = dropped_split(rows, reading_of_run(normalised_by))
+    _files, regions, launcher = _dropped_counts(section, normalised_by)
     if launcher:
         return {PLATFORM_FILES_KEY: launcher, MEMORY_REGIONS_KEY: regions}
     return {MEMORY_REGIONS_KEY: regions} if regions else {}

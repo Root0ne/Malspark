@@ -6052,10 +6052,12 @@ def _benign_share(rate: Any) -> tuple[float, str] | None:
     return share, "<0.1%" if not share and rate.get("seen_on_benign_files") else f"{share}%"
 
 
-def _with_shares(shares: dict[str, tuple[float, str] | None], what: str) -> str:
-    """The names, each with its share where one was measured, behind what the shares are of."""
+def _with_shares(shares: dict[str, tuple[float, str] | None], what: str, corpus: str = "") -> str:
+    """The names, each with its share where one was measured, behind what the shares are of:
+    ``corpus`` is the reference set as the answer names it."""
+    files = f"benign files ({corpus})" if corpus else "benign files"
     head = (
-        f" (the percentage is the share of benign files {what}, no score of this file)"
+        f" (the percentage is the share of {files} {what}; it says nothing about this file)"
         if any(shares.values())
         else ""
     )
@@ -6083,14 +6085,19 @@ def _api_capability(data: dict[str, Any]) -> str:
     )
     if data.get("resolved_at_runtime_from_hashes") and all(r.get("obtained") for r in rows):
         text += f" (names {RESOLVED_AT_RUNTIME}, not imports)"
+    corpora = data.get("corpora")
+    benign = corpora.get("benign") if isinstance(corpora, dict) else None
+    corpus = _sample_text(benign, 120) if isinstance(benign, str) and benign else ""
     if behaviours:
         rates = data.get("behaviour_rates")
         rates = rates if isinstance(rates, dict) else {}
         # The shares are of files that import the names, however this file came by them.
         held = {name: _benign_share(rates.get(name)) for name in behaviours}
-        text += f", behaviours{_with_shares(held, 'whose imports hold it')}"
+        text += f", behaviours{_with_shares(held, 'whose imports hold it', corpus)}"
+        # Said once for the line.
+        corpus = "" if any(held.values()) else corpus
     if techniques:
-        said = _with_shares(techniques, "its rarest matched rule fires on")
+        said = _with_shares(techniques, "its rarest matched rule fires on", corpus)
         text += f", associated techniques{said}"
     return text
 
@@ -6785,6 +6792,11 @@ def _indicators_not_listed(data: dict[str, Any]) -> str:
 # Said of the signatures' names: a family's name among them is the service's word too.
 SERVICE_S_NAMES = ", names as the sandbox service gives them"
 
+# Before the names, listed last, whose rows name no process.
+OF_NO_PROCESS = "these name no process: "
+# Behind the names, where every one without a note is of a process the sample's tree holds.
+NAMES_OF_THE_TREE = "; any other name without a note is of a process in the sample's tree"
+
 
 def _acted_by(data: Mapping[str, Any], name: str) -> str:
     """``by wmic.exe ×8``: which images acted in a signature's rows, as the entry states them."""
@@ -6793,24 +6805,39 @@ def _acted_by(data: Mapping[str, Any], name: str) -> str:
     return f"by {_sample(said)}" if said else ""
 
 
+def _whose(data: Mapping[str, Any], row: Mapping[str, Any]) -> str:
+    """Whose a signature's row is, as the row states it; ``""`` where the sample's tree holds
+    it or the row does not say."""
+    acted = _acted_by(data, str(row.get("name") or ""))
+    if row.get(SAMPLE_TREE_KEY) is False:
+        return acted or "outside the sample's process tree"
+    if row.get(WHOSE_ACT_KEY) == ASKED_BY_THE_LAUNCH:
+        return ASKED_BY_THE_LAUNCH
+    pids = row.get("pids")
+    if not acted and row.get(SAMPLE_TREE_KEY) is None and isinstance(pids, list) and pids:
+        return f"of a process the sample's tree does not settle, pid {_names(pids[:3])}"
+    return acted
+
+
+def _names_no_process(row: Mapping[str, Any]) -> bool:
+    """Whether a signature's row says that it names no process."""
+    stated = row.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED
+    return bool(row.get("name")) and stated and row.get(SAMPLE_TREE_KEY) is not False
+
+
 def _sandbox_signatures(data: dict[str, Any]) -> str:
     """The signatures' count and names, then each one's indicators in the room it is given."""
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
-    names = [str(r.get("name") or "") for r in rows]
-    names = [
-        f"{name} ({_acted_by(data, name) or "outside the sample's process tree"})"
-        if name and r.get(SAMPLE_TREE_KEY) is False
-        else f"{name} ({ASKED_BY_THE_LAUNCH})"
-        if name and r.get(WHOSE_ACT_KEY) == ASKED_BY_THE_LAUNCH
-        else f"{name} (names no process)"
-        if name and r.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED
-        else f"{name} ({_acted_by(data, name)})"
-        if name and _acted_by(data, name)
-        else name
-        for name, r in zip(names, rows, strict=True)
-    ]
+    unnamed = [str(r["name"]) for r in rows if _names_no_process(r)]
+    placed = [r for r in rows if not _names_no_process(r)]
+    noted = [(str(r.get("name") or ""), _whose(data, r)) for r in placed]
+    names = [f"{name} ({whose})" if name and whose else name for name, whose in noted]
+    names += [f"{OF_NO_PROCESS}{unnamed[0]}", *unnamed[1:]] if unnamed else []
     text = f"{len(rows)} signatures"
     text = f"{text}{SERVICE_S_NAMES if rows else ''} ({_names(names)})" if names else text
+    bare = [r for r, (name, whose) in zip(placed, noted, strict=True) if name and not whose]
+    if bare and len(bare) < len(names) and all(r.get(SAMPLE_TREE_KEY) is True for r in bare):
+        text += NAMES_OF_THE_TREE
     moved = _moved_words(data)
     if moved:
         text += f"; {moved}"
@@ -6838,8 +6865,32 @@ def _sandbox_dropped(data: dict[str, Any]) -> str:
         return f"{total} files"
     launcher = data.get("platform_files_total", len(data.get("platform_files") or []))
     words = dropped_words(total - regions, regions, launcher)
+    if total and len(rows) == total and data.get("dropped"):
+        words += f"; {_whose_rows(rows, bool(launcher))}"
     endings = data.get(APPENDED_ENDINGS_KEY)
     return f"{words}; {_sample(endings)}" if endings else words
+
+
+def _whose_rows(rows: Sequence[Any], counted_only: bool) -> str:
+    """Whose processes the dropped rows name, counted, and how many name none.
+
+    ``counted_only``: the line counts other rows too, so "all" would say too much.
+    """
+    held = [row if isinstance(row, Mapping) else {} for row in rows]
+    sides = [row.get(SAMPLE_TREE_KEY) for row in held]
+    unsettled = [row for row, side in zip(held, sides, strict=True) if side is None]
+    unnamed = sum(not row.get("pids") for row in unsettled)
+    counted = (
+        ("of processes in the sample's tree", sides.count(True)),
+        ("of others", sides.count(False)),
+        ("of processes whose tree is not settled", len(unsettled) - unnamed),
+        ("naming no process", unnamed),
+    )
+    return ", ".join(
+        f"{'all' if n == len(rows) and not counted_only else _n(n)} {what}"
+        for what, n in counted
+        if n
+    )
 
 
 def _sandbox_channels(data: dict[str, Any]) -> str:

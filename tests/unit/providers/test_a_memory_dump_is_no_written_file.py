@@ -194,7 +194,7 @@ class TestTheRowsOfASandboxNobodyDeclared:
         sections = {s.key for s in build_sections(_ledger(answer))}
 
         assert "operation" not in answer["dropped"][0]
-        assert _sandbox_dropped(answer) == "1 files"
+        assert _sandbox_dropped(answer) == "1 files; all naming no process"
         assert dynamic is not None
         assert [op["operation"] for op in dynamic.file_operations] == ["write"]
         assert "sandbox_memory_regions" not in sections
@@ -314,10 +314,13 @@ class TestTheReport:
 class TestThePackLineAndTheRunsWrites:
     @pytest.mark.parametrize("held", [lambda a: a, _stored], ids=["written now", "stored"])
     def test_the_line_counts_files_and_regions_apart(self, held: Any) -> None:
-        assert _sandbox_dropped(held(_answer())) == "2 files and 2 memory regions"
+        line = _sandbox_dropped(held(_answer()))
+        assert line.split("; ")[0] == "2 files and 2 memory regions"
 
     def test_a_line_of_files_alone_is_as_it_was(self) -> None:
-        assert _sandbox_dropped(_answer(_document(rows=ROWS[:2]))) == "2 files"
+        assert _sandbox_dropped(_answer(_document(rows=ROWS[:2]))) == (
+            "2 files; 1 of processes in the sample's tree, 1 of others"
+        )
 
     def test_a_region_is_no_path_written_during_the_run(self) -> None:
         reading = required_reader("triage").reading("tasks")

@@ -90,9 +90,18 @@ def test_a_behaviour_carries_the_share_of_benign_files_importing_it() -> None:
     }
     line = _line("api_capability", answer)
     assert (
-        "behaviours (the percentage is the share of benign files whose imports hold it, no score "
-        "of this file) execution 93.5%, tunnelling" in line
+        "behaviours (the percentage is the share of benign files whose imports hold it; it says "
+        "nothing about this file) execution 93.5%, tunnelling" in line
     )
+    # The whole the share is of is named where the answer names it, once.
+    answer["corpora"] = {"benign": "40 files of one set"}
+    answer["capabilities"][0]["techniques"] = [
+        {"technique_id": "T1106", "measured": {"seen_on_benign_percent": 12.5}}
+    ]
+    line = _line("api_capability", answer)
+    assert "share of benign files (40 files of one set) whose imports hold it" in line
+    assert line.count("40 files of one set") == 1
+    del answer["capabilities"][0]["techniques"]
     del answer["behaviour_rates"]
     assert _line("api_capability", answer).endswith("behaviours execution, tunnelling")
 
@@ -112,7 +121,7 @@ def test_a_technique_carries_the_share_of_the_rarest_rule_matched_for_it() -> No
     }
     assert _line("api_capability", answer).endswith(
         "associated techniques (the percentage is the share of benign files its rarest matched "
-        "rule fires on, no score of this file) T1055 0.5%, T1010 <0.1%, T1113"
+        "rule fires on; it says nothing about this file) T1055 0.5%, T1010 <0.1%, T1113"
     )
     answer["capabilities"] = answer["capabilities"][1:]
     assert _line("api_capability", answer).endswith("associated techniques T1113")

@@ -51,6 +51,7 @@ class TestApiCapability:
             "held_out_malware_profiles",
         }
         assert "Windows binaries" in result["corpora"]["benign"]
+        assert "neither says anything about this file" in result["rates_say"]
         assert "profiles" in result["corpora"]["held_out_malware"]
         # Nothing anywhere in the answer is a bare share of "benign".
         blob = json.dumps(result)

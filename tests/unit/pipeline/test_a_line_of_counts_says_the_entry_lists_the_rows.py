@@ -39,12 +39,15 @@ def _dropped(answer: dict[str, Any]) -> str:
 @pytest.mark.parametrize(
     ("rows", "said"),
     [
-        ([FILE, REGION], "1 files and 1 memory regions; the entry lists all 2 rows"),
-        ([FILE], "1 files; the entry lists the row"),
+        (
+            [FILE, REGION],
+            "1 files and 1 memory regions; all naming no process; the entry lists all 2 rows",
+        ),
+        ([FILE], "1 files; all naming no process; the entry lists the row"),
         (
             [FILE, REGION, LAUNCHER],
             "1 files and 1 memory regions, and 1 more rows left by the platform's own launcher; "
-            "the entry lists all 3 rows",
+            "2 naming no process; the entry lists all 3 rows",
         ),
         ([], "0 files"),
     ],
@@ -102,6 +105,6 @@ def test_it_is_said_in_the_room_left_and_costs_no_other_word(args: dict[str, Any
     whole = render_pack([entry], 4_000)
     said = "; the entry lists all 2 rows"
 
-    assert whole.endswith(f"1 memory regions{said}")
+    assert whole.endswith(f"1 memory regions; all naming no process{said}")
     assert render_pack([entry], 0) == whole == render_pack([entry], len(whole))
     assert render_pack([entry], len(whole) - 1) == whole.removesuffix(said)

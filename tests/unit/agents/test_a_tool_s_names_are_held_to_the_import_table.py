@@ -16,6 +16,7 @@ from langchain_core.tools import StructuredTool
 from malspark.agents.evidence_recorder import EvidenceRecorder, record_tools
 from malspark.agents.import_names import (
     HEURISTIC_NOTE,
+    NO_MATCH_NOTE,
     ImportTable,
     ImportTableReader,
     answer_note,
@@ -267,3 +268,35 @@ def test_the_note_costs_no_more_than_the_answer_is_long() -> None:
         2_000,
         lambda text: answer_note(text, _TABLE),
     )
+
+
+class TestAFalseThatRestsOnNoMatch:
+    """A tool's "no" that says only that none of its signatures matched is said to be that."""
+
+    def test_the_fields_that_state_no_match_are_named(self) -> None:
+        scan = {"wrapped": False, "string_hits_count": 0, "string_hits": [], "matchedRules": []}
+        answer = json.dumps({"ok": True, "report": scan})
+        assert answer_note(answer, None) == NO_MATCH_NOTE.format(
+            fields="string_hits_count 0, string_hits empty, matchedRules empty"
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            # A match, no field of matches, no false, no JSON.
+            {"wrapped": False, "hits": ["one"], "matched_rules": []},
+            {"wrapped": False, "sections": []},
+            {"wrapped": True, "hits": []},
+            {"note": "false", "hits": 0},
+            # A flag of the answer itself.
+            {"truncated": False, "total_matched": 0},
+            {"wrapped": False, "whitespace": 0, "hits": None},
+            'wrapped: false, "hits": 0',
+        ],
+    )
+    def test_nothing_is_said_where_the_answer_does_not_state_it(self, answer: Any) -> None:
+        text = answer if isinstance(answer, str) else json.dumps(answer)
+        assert answer_note(text, None) == ""
+
+    def test_a_field_s_name_that_is_no_name_is_not_repeated(self) -> None:
+        assert answer_note(json.dumps({"wrapped": False, "hits] of [x": 0}), None) == ""

@@ -2013,11 +2013,11 @@ def sandbox_signatures(
     without indicators gives, so no row is left out for them. A row states
     itself only whether a process its indicators name is in the sample's
     process tree, and whether that one acted or was acted on
-    (:meth:`SignatureIndicators.in_tree`, ``in_tree_as``); one that tags
-    techniques and names no process says that whose act they are is not stated
-    (``act_of``), and one the launch arguments of a further detonation asked
-    for says that there (``launched``: what a read of that detonation states of
-    its launch; ``launch_ordered.asked_by_the_launch``). A call naming a
+    (:meth:`SignatureIndicators.in_tree`, ``in_tree_as``); one that
+    names no process says that whose act it is stays open (``act_of``), and one the
+    launch arguments of a further detonation asked for says that there (``launched``:
+    what a read of that detonation states of its launch;
+    ``launch_ordered.asked_by_the_launch``). A call naming a
     ``signature``, a ``process`` id or a text it ``contains`` answers the
     matching indicators instead, one page from ``offset``
     (:func:`_indicator_page`).
@@ -2043,6 +2043,7 @@ def sandbox_signatures(
     page, meta = _page(signatures, offset, limit)
     indicators = SignatureIndicators(report, normalised_by) if page else None
     named: dict[str, None] = {}
+    names_a_process: dict[str, bool] = {}
     asked: frozenset[str] = frozenset()
     if launched and indicators is not None and indicators.fields is not None:
         asked = _asked_for(launched, report, normalised_by, indicators)
@@ -2093,8 +2094,12 @@ def sandbox_signatures(
                     row[IN_TREE_AS_KEY] = as_what
             # Only where the reader declares where indicators stand: without it, a
             # process one names is not read.
-            if tags and not pids and indicators is not None and indicators.fields is not None:
-                if not indicators.process_ids(_signature_name(sig)):
+            if not pids and indicators is not None and indicators.fields is not None:
+                # Read once for a name, which many rows may share.
+                name = _signature_name(sig)
+                if name not in names_a_process:
+                    names_a_process[name] = bool(indicators.process_ids(name))
+                if not names_a_process[name]:
                     row[WHOSE_ACT_KEY] = WHOSE_ACT_NOT_STATED
             # Read from every indicator the report states: which of them the
             # room holds says nothing of what the arguments asked for.

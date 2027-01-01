@@ -7,12 +7,14 @@ vendored export catalogue that stands whole in an answer and is not in that tabl
 said beside the answer, with the longer names the table holds instead, and so is what the
 table cannot show. A module the table imports by ordinal is read by no name, so none of
 its names is said; neither is a name the run resolved, nor any beside an answer about
-another file. A severity an answer gives is a rule at work, and is said to be one. Both
+another file. A severity an answer gives is a rule at work, and is said to be one. A false
+beside matches stated as none says only that nothing matched, and is said to. All three
 are read off the answer itself, for any tool, declared or not; the answer stays as it was.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -30,10 +32,27 @@ _GRADED = re.compile(
     r"[ \t]{0,8}[:=][ \t]{0,8}(?!null\b|none\b)\"?[A-Za-z0-9]",
     re.IGNORECASE | re.MULTILINE,
 )
+# A field that holds or counts what the tool matched, by a whole word of its name.
+_MATCHES = frozenset({"hit", "hits", "match", "matches", "matched", "detection", "detections"})
+_FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
+_WORDS = re.compile(r"[A-Z]?[a-z]+")
+# The words of a flag that speaks of the answer itself, not of what was looked for.
+_ANSWER_STATE = frozenset(
+    "truncated capped cut partial more timed timeout error cached complete paged".split()
+)
+# The longest answer read as JSON for it, and how many of the fields the line names.
+_JSON_CHARS = 200_000
+_FIELDS = 4
 # How many names the line spells out; it counts the rest.
 _NAMED = 12
 
 HEURISTIC_NOTE = "A severity in this answer is the rating of the tool or its rule."
+# Said where an object of an answer holds a false beside matches it states as none.
+NO_MATCH_NOTE = (
+    "Where a false in this answer says that something was not found, it rests on no match "
+    "({fields}): nothing the tool looked for matched, which does not show that the file is "
+    "without it."
+)
 # What an import table does not show, said wherever it is told not to list a name.
 _NOT_SHOWN = (
     "it shows no name resolved at run time, declared by managed code or imported by another file"
@@ -166,6 +185,43 @@ def names_not_imported(text: str, table: ImportTable | None) -> list[str]:
     return [name for name in found if not table.may_hold(name)]
 
 
+def _words(name: str) -> set[str]:
+    return {word.lower() for word in _WORDS.findall(name)}
+
+
+def _unmatched_fields(text: str) -> list[str]:
+    """The fields of an answer's objects that state no match beside a false, as it gives them.
+
+    An object that holds a match, or no such field, gives none.
+    """
+    if "false" not in text or len(text) > _JSON_CHARS:
+        return []
+    try:
+        pending = [json.loads(text)]
+    except (ValueError, RecursionError):
+        return []
+    found: dict[str, None] = {}
+    while pending:
+        held = pending.pop()
+        if isinstance(held, list):
+            pending.extend(held)
+        if not isinstance(held, dict):
+            continue
+        pending.extend(held.values())
+        stated = {
+            name: value
+            for name, value in held.items()
+            if not isinstance(value, bool | str | float) and value is not None
+            if _FIELD.fullmatch(name) and _MATCHES & _words(name)
+        }
+        denied = any(v is False and not _ANSWER_STATE & _words(n) for n, v in held.items())
+        if denied and not any(stated.values()):
+            found.update(
+                dict.fromkeys(f"{n} {'0' if v == 0 else 'empty'}" for n, v in stated.items())
+            )
+    return list(found)
+
+
 def answer_note(
     text: str, table: ImportTable | None, entry: Any = None, run: RunRecord | None = None
 ) -> str:
@@ -193,6 +249,9 @@ def answer_note(
         )
     if _GRADED.search(text):
         said.append(HEURISTIC_NOTE)
+    if fields := _unmatched_fields(text):
+        rest = f" and {len(fields) - _FIELDS} more" if len(fields) > _FIELDS else ""
+        said.append(NO_MATCH_NOTE.format(fields=", ".join(fields[:_FIELDS]) + rest))
     return " ".join(said)
 
 

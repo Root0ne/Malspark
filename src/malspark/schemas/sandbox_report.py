@@ -2329,9 +2329,9 @@ CTI_ANALYSED_KEY = "analysed"
 # listed outside it. Left out where the report does not settle who acted.
 IN_TREE_AS_KEY = "in_tree_as"
 IN_TREE_ACTING, IN_TREE_ACTED_ON = "acting", "acted on"
-# On a signature's row of the view that tags techniques and names no process, by
-# its marks or its indicators: the sandbox watches the whole guest, so whose act
-# the tag describes is not stated.
+# On a signature's row of the view that names no process, by its marks or its
+# indicators: the sandbox watches the whole guest, so whose act it describes is
+# not stated.
 WHOSE_ACT_KEY = "act_of"
 WHOSE_ACT_NOT_STATED = "not stated: it names no process"
 # Which of the sandbox's tasks its score and its family come from, where the
