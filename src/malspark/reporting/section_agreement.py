@@ -237,7 +237,7 @@ import bisect
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache, partial
 from typing import TYPE_CHECKING, Any, Literal
@@ -325,6 +325,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.own_command_words import CommandFact, command_facts
 from malspark.reporting.sentence_ends import FACT_AFTER, close_end, ends_sentence, pieces
 from malspark.reporting.statement_nature import found_in, only_hedges
 from malspark.schemas.evidence import entry_ids_in
@@ -1306,6 +1307,8 @@ def passages_of(
             facts.append(_count_fact(counts, failed))
         for passage in writable:
             passage.counts = counts
+    commands = command_facts(held)
+    facts.extend(_command_passages(commands, writable))
     sources = [*facts, *coded]
     # The judge's decision as the run recorded it, after the facts: a source of every passage
     # the round may rewrite, section 5 included (T-717).
@@ -1360,6 +1363,8 @@ def passages_of(
             # the closing sections are short, and three runs in a row slipped a
             # contradiction past every shape that chose which ones (T-568).
             holding = (*_sentences_of(passage.text), *holding)
+        if commands and _writable(passage):
+            holding = (*holding, *_naming_a_command(passage.text, commands))
         passage.held = tuple(dict.fromkeys(holding))
     if found is not None and found.listed:
         # A sentence stating a branch or an argument of a routine an entry lists is
@@ -1439,6 +1444,33 @@ def passages_of(
             )
             passage.held = tuple(s for s in passage.held if s not in passage.hedges)
     return every
+
+
+def _naming_a_command(text: str, commands: Sequence[CommandFact]) -> Iterator[str]:
+    """The sentences that write a name or a value one of ``commands`` is about."""
+    for sentence in _sentences_of(text):
+        if any(command.named_in(sentence) for command in commands):
+            yield sentence
+
+
+def _command_passages(
+    commands: Sequence[CommandFact], writable: Sequence[Passage]
+) -> Iterator[Passage]:
+    """A fact for each of ``commands`` a passage writes the name or the value of, naming those
+    passages: what the program's own code holds and no run ran is told as neither seen nor open."""
+    for number, command in enumerate(commands, 1):
+        named = [p.id for p in writable if next(_naming_a_command(p.text, [command]), None)]
+        if named:
+            yield Passage(
+                id=f"command.{number}",
+                label=f"command of the own code, for {', '.join(named)}",
+                text=command.text,
+                kind=FACT,
+                cites=_ids(command.cites),
+                value="" if command.parameter else command.value,
+                names=(command.value,),
+                qualifier=command.text,
+            )
 
 
 def _names_told(text: str) -> set[str]:
