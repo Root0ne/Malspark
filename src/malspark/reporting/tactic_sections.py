@@ -15,13 +15,15 @@ logger = logging.getLogger(__name__)
 
 # The section of a tactic no section writes about yet, and of one the table does not know.
 # It keeps its own subject: a tactic placed here neither opens it nor draws claims to it.
+# Execution stands here too: the execution flow tells the order of the steps from every claim
+# and would not tell what one statement says of a step.
 FALLBACK_SECTION = "payloads"
 
 TACTIC_SECTIONS: dict[str, str] = {
     "reconnaissance": FALLBACK_SECTION,
     "resource-development": FALLBACK_SECTION,
     "initial-access": FALLBACK_SECTION,
-    "execution": "execution_flow",
+    "execution": FALLBACK_SECTION,
     "persistence": "persistence_detail",
     "privilege-escalation": "evasion_antiforensics",
     "stealth": "evasion_antiforensics",
@@ -50,6 +52,8 @@ _YIELDING = frozenset(
         "privilege-escalation",
     }
 )
+# What the capability matrix writes for a row without a tactic.
+_NO_TACTIC = frozenset({"", "TA0000"})
 
 
 @lru_cache(maxsize=256)
@@ -82,13 +86,13 @@ def section_to_fold_into(tactic_id: str, tactics: Iterable[str] = ()) -> str:
     ``tactics`` are all the slugs of its technique, read where the row's own tactic yields.
     """
     tactic_id = tactic_id.strip().upper()
-    if not tactic_id:
+    if tactic_id in _NO_TACTIC:
         return FALLBACK_SECTION
     slug = _slug_of(tactic_id)
     if slug in _YIELDING:
-        others = _own_sections(t for t in tactics if t not in _YIELDING)
-        if others:
-            return others[0]
+        about = sections_about(tactics)
+        if about:
+            return about[0]
     return section_of(slug or tactic_id)
 
 

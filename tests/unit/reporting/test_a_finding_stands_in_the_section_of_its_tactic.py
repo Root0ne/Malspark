@@ -55,9 +55,9 @@ def _report(**given: object) -> MalwareReport:
     return MalwareReport(identity=identity, verdict="Malware", **given)
 
 
-def _folded(technique: str, tactic: str | None = None) -> str:
-    """The one section a statement on ``technique`` is folded into, its row made as the
-    matrix makes it: under the technique's first tactic."""
+def _with_a_statement(technique: str, tactic: str | None = None) -> MalwareReport:
+    """A report with one statement on ``technique``, its row made as the matrix makes it:
+    under the technique's first tactic."""
     entry = _TECHNIQUES.get(technique)
     if tactic is None:
         assert entry is not None
@@ -70,8 +70,13 @@ def _folded(technique: str, tactic: str | None = None) -> str:
         technique_name="A technique",
         statements=[f"static: {_PLAIN}"],
     )
-    report = _report(static=StaticAnalysis(api_technique_hits=[hit]), capability_matrix=[cell])
-    ((section, (claim,)),) = statements_to_fold(report).items()
+    return _report(static=StaticAnalysis(api_technique_hits=[hit]), capability_matrix=[cell])
+
+
+def _folded(technique: str, tactic: str | None = None) -> str:
+    """The one section a statement on ``technique`` is folded into."""
+    folded = statements_to_fold(_with_a_statement(technique, tactic))
+    ((section, (claim,)),) = folded.items()
     assert claim["claim"] == _PLAIN
     return section
 
@@ -94,7 +99,8 @@ def test_every_tactic_of_every_matrix_has_a_row() -> None:
     slugs = {slug for columns in _TACTICS.values() for slug in columns}
     slugs |= {slug for _tid, slug, _name in _TACTIC_TABLE}
     assert slugs == set(TACTIC_SECTIONS)
-    assert set(TACTIC_SECTIONS.values()) <= {*_PROSE_SECTIONS, "execution_flow"}
+    # Each is a section whose writer is asked for the statements given to it.
+    assert set(TACTIC_SECTIONS.values()) <= set(_PROSE_SECTIONS)
     assert set(TACTIC_SECTIONS) >= tactic_sections._YIELDING
 
 
@@ -128,8 +134,10 @@ def test_a_mobile_or_ics_finding_stands_where_an_enterprise_one_does(
 @pytest.mark.parametrize(
     ("technique", "section"),
     [
-        ("T1059.003", "execution_flow"),
-        ("T1623.001", "execution_flow"),
+        ("T1059.003", "payloads"),
+        ("T1072", "payloads"),
+        ("T1623.001", "payloads"),
+        ("T0874", "evasion_antiforensics"),
         ("T1053.005", "persistence_detail"),
         ("T1546.003", "persistence_detail"),
         ("T1548.002", "evasion_antiforensics"),
@@ -140,6 +148,20 @@ def test_a_tactic_that_yields_places_a_finding_no_other_tactic_does(
     technique: str, section: str
 ) -> None:
     assert _folded(technique) == section
+
+
+@pytest.mark.parametrize(
+    "technique",
+    ["T1059.003", "T1106", "T1053.005", "T1068", "T1021.002", "T1490", "T1623.001", "T0872"],
+)
+def test_the_section_a_statement_is_given_to_is_written_and_is_shown_it_once(
+    technique: str,
+) -> None:
+    report = _with_a_statement(technique)
+    section = _folded(technique)
+    bundle = section_bundle(section, report, {})
+    assert not nothing_to_say(section, bundle, report, {})
+    assert [claim["claim"] for claim in bundle["claims"]] == [_PLAIN]
 
 
 @pytest.mark.parametrize("technique", ["T1548.002", "T1068", "T1404", "T0890"])
@@ -177,8 +199,6 @@ def test_enterprise_findings_stand_where_they_stood_but_for_the_named_ones() -> 
         assert stood <= opened
         newly_opened |= {(section, entry.tactics) for section in opened - stood}
     assert set(moved) == {
-        ("payloads", "execution_flow", ("execution",)),
-        ("payloads", "execution_flow", ("execution", "lateral-movement")),
         (
             "payloads",
             "persistence_detail",
@@ -216,8 +236,11 @@ def test_an_unknown_tactic_falls_back_and_is_logged_once(
     assert len(warned.records) == 2 and "TA9999" in warned.text
 
 
-def test_a_row_without_a_tactic_falls_back_unsaid(warned: pytest.LogCaptureFixture) -> None:
-    assert _folded("T9999", tactic="") == FALLBACK_SECTION
+@pytest.mark.parametrize("none", ["", "TA0000"])
+def test_a_row_without_a_tactic_falls_back_unsaid(
+    warned: pytest.LogCaptureFixture, none: str
+) -> None:
+    assert _folded("T9999", tactic=none) == FALLBACK_SECTION
     assert not warned.records
 
 
