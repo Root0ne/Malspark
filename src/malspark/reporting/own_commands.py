@@ -99,7 +99,7 @@ class CodeCommand:
         first = _HOST_RE.fullmatch(words[0]) if words else None
         if self.program in _SERVICE_TOOL and first is not None:
             hosts.append(first[1])
-        elif self.program in _SERVICE_TOOL and words[:1] == [_GAP] and len(words) > 1:
+        elif self.program in _SERVICE_TOOL and len(words) > 1 and _GAP in words[0]:
             # Nothing but a host stands before what the service tool is to do.
             hosts.extend(words[:1] if words[1].lower() in _VERBS["sc"] else ())
         elif self.program in ("reg", "reg.exe") and len(words) > 1:
@@ -215,7 +215,7 @@ def _is_commands(text: str) -> bool:
 
 def _asked(words: list[str]) -> list[str]:
     """The words from what the tool is to do on, without a machine written before them."""
-    return words[1:] if words and (words[0].startswith("\\\\") or words[0] == _GAP) else words
+    return words[1:] if words and (words[0].startswith("\\\\") or _GAP in words[0]) else words
 
 
 def _ends_with(text: str, names: Iterable[str]) -> bool:

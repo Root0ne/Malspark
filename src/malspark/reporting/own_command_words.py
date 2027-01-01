@@ -100,20 +100,23 @@ class CommandFact:
         said, times = _written(self.value.lower()).subn(_GAP, sentence.lower())
         if not times or (self.parameter and not any(s in said for s in _stems(self.parameter))):
             return False
-        return not _told_of_the_code(said, self.cites[0] in entry_ids_in(sentence))
+        return not self._told_of_the_code(said)
 
-
-def _told_of_the_code(said: str, cited: bool) -> bool:
-    """Whether a sentence tells the value, a gap in it, of the code: it cites the index or
-    says so, tells it of no run, and denies nothing but that a run showed it."""
-    for part in _PART_RE.split(said):
-        of_a_run = _OF_A_RUN_RE.search(part) is not None
-        if carries_negation(part) and (_GAP in part or not of_a_run):
-            return False
-        of_code = cited or (re.search(r"\bcode\b", part) and not rules_out_the_rest(part))
-        if _GAP in part and (of_a_run or not of_code):
-            return False
-    return True
+    def _told_of_the_code(self, said: str) -> bool:
+        """Whether a sentence tells the value, a gap in it, of the code: it cites the index or
+        writes where the command stands, tells the value of no run and by no other entry, plays
+        nothing down, and denies nothing but that a run showed it."""
+        index = self.cites[0].lower()
+        places = {f"{at:#x}" for c in self.commands for at in (c.function, c.call) if at}
+        of_code = index in entry_ids_in(said) or any(place in said for place in places)
+        for part in _PART_RE.split(said):
+            of_a_run = _OF_A_RUN_RE.search(part) is not None
+            if carries_negation(part) and (_GAP in part or not of_a_run):
+                return False
+            other = of_a_run or set(entry_ids_in(part)) - {index} or rules_out_the_rest(part)
+            if _GAP in part and (other or not of_code):
+                return False
+        return True
 
 
 def _written(value: str) -> re.Pattern[str]:
@@ -158,6 +161,11 @@ class OwnCommandWords:
             return None
         whole, bare, option = _written(value.lower()), value.lower().rstrip("\\"), parameter.lower()
         return any(bare in line and option in line and whole.search(line) for line in self._lines)
+
+    def shown_made(self, one: CommandFact) -> bool:
+        """Whether a run's command line holds a name with the word that creates it: one that only
+        asks for it, starts or deletes it shows no creation."""
+        return bool(self._ran(one.value, "add" if one.kind == REGISTRY else "create"))
 
     def at(self, commands: Sequence[CodeCommand]) -> str:
         """Where commands stand: the calls they are handed to, or the function a text of which
@@ -265,10 +273,10 @@ def pack_line(entries: Iterable[Any]) -> str:
     name, or that no run shows, and the values no run holds; ``""`` where there is neither."""
     words = OwnCommandWords(entries)
     there = [one for one in words.names if one.on_named_host]
-    here = [one for one in words.names if not one.on_named_host and not one.ran]
+    here = [one for one in words.names if not (one.on_named_host or words.shown_made(one))]
     absent = [_value_said(one, words) for one in words.values if one.ran is False]
     parts = [f"{ON_NAMED_HOST}: {_listed(there, words)}"] if there else []
-    parts += [f"with no other host named: {_listed(here, words)}"] if here else []
+    parts += [f"naming no host to create it on: {_listed(here, words)}"] if here else []
     said = []
     if parts:
         of = words.function([command for one in (*there, *here) for command in one.commands])
@@ -281,6 +289,8 @@ def pack_line(entries: Iterable[Any]) -> str:
     if unrun:
         every = len(unrun) == len(there) + len(here)
         names = "any of them" if every else ", ".join(unrun[:NAMES_SHOWN])
+        if not every and len(unrun) > NAMES_SHOWN:
+            names += f" and {len(unrun) - NAMES_SHOWN} more"
         said.append(f"{no_line} names {names}")
     if absent:
         more = len(absent) - VALUES_SHOWN

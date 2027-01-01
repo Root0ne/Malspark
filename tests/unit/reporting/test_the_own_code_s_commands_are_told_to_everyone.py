@@ -208,7 +208,7 @@ class TestNothingUntrueIsSaid:
         self, made: tuple[str, list[Any]]
     ) -> None:
         line = pack_line([_index(made), _run("sample.exe")])
-        assert "create, with no other host named" in line and "on a" not in line
+        assert "create, naming no host to create it on" in line and "on a" not in line
 
     @pytest.mark.parametrize("host", [REMOTE, "\\\\127.0.0.2", None])
     def test_which_host_it_is_is_not_said(self, host: Any) -> None:
@@ -221,6 +221,15 @@ class TestNothingUntrueIsSaid:
         script = f"Add-Allowed -AllowedFolder '{STORE}'".encode("utf-16-le")
         run = _run(f"powershell -enc {base64.b64encode(script).decode()}")
         assert STORE not in pack_line([_index(*LISTS), run])
+
+    def test_a_name_a_run_only_deletes_is_still_told(self) -> None:
+        line = pack_line([_index(*LISTS), _run(f"schtasks /delete /tn {HERE} /f")])
+        assert f"naming no host to create it on: task {HERE}" in line
+        assert f"names {SERVICE}, {TASK}." in line
+
+    def test_a_host_made_of_pieces_loses_no_creation(self) -> None:
+        made = ("sc", [{"made_from": ["%s", None]}, "create", SERVICE, "binPath= x"])
+        assert own_commands([_index(made)]).on_named_host == {("service", SERVICE.lower())}
 
     def test_a_list_said_to_be_read_in_part_is_not_whole(self) -> None:
         run = _run("sample.exe", read_in_part=["processes"])
@@ -347,8 +356,12 @@ class TestThePassagesAreReadBesideIt:
     @pytest.mark.parametrize(
         ("step", "asked"),
         [
-            (f"The sample's code holds sc, create and {SERVICE}, and no run showed it.", False),
-            (f"The sample's code adds allowed folders for {STORE}.", False),
+            (f"The code at 0x401000 holds sc, create and {SERVICE}, and no run showed it.", False),
+            (f"The sample's code adds allowed folders for {STORE} [ev_0007].", False),
+            (f"The sample's code adds allowed folders for {STORE}.", True),
+            (f"The sample's code adds allowed folders for {STORE} [ev_0007][ev_0008].", True),
+            (f"The service {SERVICE} is a string-level lead only [ev_0007].", True),
+            (f"Dynamic analysis confirms that the code creates {SERVICE}.", True),
             (f"The sample's code adds allowed folders for {STORE} (observed).", True),
             (f"The sample's code may not create {SERVICE}.", True),
             (f"In the code {SERVICE} is a string only.", True),
