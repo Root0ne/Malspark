@@ -678,12 +678,13 @@ def _as_written(name: str) -> re.Pattern[str]:
 
 # A text in quotation marks, with the value of the field it names where one follows, and what
 # may stand between two of them.
-_QUOTED_TEXT = r"""\"(?:[^\"\\]|\\.)+\"(?:\s*:\s*(?:\"(?:[^\"\\]|\\.)+\"|[\w.+-]+))?"""
+# The inside of a text is never given back (``++``), so the engine keeps no memory for it.
+_QUOTED_TEXT = r"""\"(?:[^\"\\]|\\.)++\"(?:\s*:\s*(?:\"(?:[^\"\\]|\\.)++\"|[\w.+-]+))?"""
 _LISTED_TEXT = re.compile(rf"\s*({_QUOTED_TEXT})\s*(?:[,;]\s*(?:and\s)?|\band\s|$)")
 
 
 # The field a text names, where it is a field with its value.
-FIELD_OF = re.compile(r"""(\"(?:[^\"\\]|\\.)+\")\s*:""")
+FIELD_OF = re.compile(r"""(\"(?:[^\"\\]|\\.)++\")\s*:""")
 
 
 def texts_of(words: str, denies: bool = False) -> list[str]:
