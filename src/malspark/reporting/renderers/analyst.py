@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents._indicator_denylists import inside_a_longer_token
 from malspark.core.logger import logger
 from malspark.pipeline.validation import (
+    CITATION_WRONG_ENTRY_CODE,
     NUMERIC_CONFIDENCE_CODE,
     UNPUBLISHED_VALUE_CODE,
     refanged_with_places,
@@ -921,7 +922,7 @@ def printed_procedures(report: MalwareReport) -> dict[str, str]:
 # What a closing section says when every sentence the report model wrote of it
 # was left out (T-555).
 _LEFT_OUT_WHOLE = (
-    "The {what} the report model wrote {verb} left out; the bundle lists each of its "
+    "The {what} the report model wrote {verb} left out; the bundle prints each of its "
     "sentences with the reason."
 )
 # The sections in which a composed section replaces the platform's own text.
@@ -1241,18 +1242,39 @@ def _stands_whole(text: str, start: int, end: int) -> bool:
     return not rest or rest[0] == "\n" or _ends_sentence(text, len(text) - len(rest))
 
 
+# The findings a flagged sentence stands with in this report, each put right or said beside it.
+_STANDING_CODES = frozenset(
+    {UNPUBLISHED_VALUE_CODE, NUMERIC_CONFIDENCE_CODE, CITATION_WRONG_ENTRY_CODE}
+)
+# What is said beside a sentence whose cited entries do not hold a value it names, where no one
+# entry is known to.
+_NOT_IN_ITS_ENTRIES = "(an entry it cites was not found to hold a value it names)"
+
+
+def _with_right_entry(sentence: str, right: Sequence[str]) -> str:
+    """``sentence`` citing ``right`` beside the entries it names, or, where none is known,
+    with the remark that those were not found to hold a value of it; as written where it names
+    ``right`` itself."""
+    if right and all(entry in sentence for entry in right):
+        return sentence
+    head = sentence.rstrip()
+    end = head[-1:] if head[-1:] in {".", "!", "?"} else ""
+    said = f"[{', '.join(right)}]" if right else _NOT_IN_ITS_ENTRIES
+    return f"{head.removesuffix(end)} {said}{end}"
+
+
 def _left_out_sentences(count: int) -> str:
     """The line a section ends with where sentences of it only the bundle prints (T-555)."""
     one = count == 1
     return (
         f"_{count} sentence{'' if one else 's'} of this section {'was' if one else 'were'} "
-        "left out; the bundle lists each with the reason._"
+        "left out; the bundle prints each with the reason._"
     )
 
 
 def _stands_as_written(count: int) -> str:
     """The line a section ends with where it prints sentences the agreement round kept as
-    written on a quote its check did not confirm (``KEPT_ON_ITS_QUOTE_CODE``)."""
+    written on a quote its check did not confirm (``LEGACY_KEPT_ON_ITS_QUOTE_CODE``)."""
     if count == 1:
         return (
             "_1 sentence of this section that denies something stands as the report model wrote "
@@ -1719,8 +1741,10 @@ class _Analyst:
         state is written once a value and paragraph, at the first of its
         sentences. One flagged
         for a confidence written as
-        a number stands with the confidence in words, and one flagged for both
-        with both; any other is left out,
+        a number stands with the confidence in words, and one that cites an entry
+        not holding a value it names with the one entry that does, or the remark that
+        its own do not (:func:`_with_right_entry`), a table row's value aside; any other is
+        left out,
         with the spaces ``left_out_span`` takes, and counted where ``count``.
         A sentence is found as written and with its citations taken out, as
         a procedure's first sentence is printed, wherever it stands
@@ -1739,8 +1763,10 @@ class _Analyst:
                 for start, end in self.ctx.places(form, text, sentence) if form else []:
                     if any(a < end and start < b for a, b, _ in edits):
                         continue
-                    rewrite = self._flag_rewrite(form, codes)
-                    if rewrite is None and not _stands_whole(text, start, end):
+                    whole = _stands_whole(text, start, end)
+                    said = codes if whole else [c for c in codes if c != CITATION_WRONG_ENTRY_CODE]
+                    rewrite = self._flag_rewrite(form, said)
+                    if rewrite is None and not whole:
                         continue
                     edits.append((start, end, rewrite))
                     if rewrite is not None and UNPUBLISHED_VALUE_CODE in codes:
@@ -1779,15 +1805,28 @@ class _Analyst:
             out.append((start, end, rewrite))
         return out
 
+    def _right_entries(self, sentence: str) -> list[str]:
+        """The entry that holds each value ``sentence`` cites to entries that do not
+        (``FlaggedStatement.right_entry``); ``[]`` where code found no one entry for one."""
+        found = [
+            row.right_entry
+            for row in self.report.flagged_statements
+            if row.code == CITATION_WRONG_ENTRY_CODE
+            and sentence in (row.sentence, _CITATION_RUN.sub("", row.sentence).strip())
+        ]
+        return list(dict.fromkeys(found)) if all(found) else []
+
     def _flag_rewrite(
         self, sentence: str, codes: list[str], said: frozenset[str] = frozenset()
     ) -> str | None:
         """What the analyst report prints for one flagged sentence, or ``None`` to leave
         it out (:meth:`_unflagged`): a value the run does not publish given the
         platform's own state, but one ``said`` in its paragraph already, and a confidence
-        written as a number worded."""
-        if not codes or not {*codes} <= {UNPUBLISHED_VALUE_CODE, NUMERIC_CONFIDENCE_CODE}:
+        written as a number worded, and a value its cited entries do not hold given the entry
+        that does, or the remark that they do not."""
+        if not codes or not {*codes} <= _STANDING_CODES:
             return None
+        flagged = sentence
         if NUMERIC_CONFIDENCE_CODE in codes:
             sentence = _worded_confidence(sentence)
         if UNPUBLISHED_VALUE_CODE in codes:
@@ -1798,7 +1837,14 @@ class _Analyst:
             if unstated is None:
                 # A sentence not read is left out.
                 return None
-            return _with_unpublished_state(sentence, (value for _kind, value, _ in unstated), said)
+            sentence = _with_unpublished_state(
+                sentence, (value for _kind, value, _ in unstated), said
+            )
+        if CITATION_WRONG_ENTRY_CODE in codes:
+            if not _CITATION_RUN.sub("", flagged).rstrip().endswith((".", "!", "?")):
+                # A table row's value, whose row carries its own entries: the row is left out.
+                return None
+            sentence = _with_right_entry(sentence, self._right_entries(flagged))
         return sentence
 
     def _as_said(

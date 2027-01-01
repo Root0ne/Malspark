@@ -108,7 +108,7 @@ def test_a_flagged_whole_sentence_is_still_left_out_and_counted() -> None:
     report.flagged_statements = _flag(PROCESS, code="report.process_words")
     functionality = _section(_analyst(report), "## 5. Functionality")
     assert "0x5030" not in functionality
-    assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
+    assert "_1 sentence of this section was left out; the bundle prints each with the reason._" in (
         functionality
     )
 
@@ -139,7 +139,7 @@ def test_a_summary_that_lost_bullets_says_so() -> None:
     report.run_summary = _dropped("capability_summary.2", "capability_summary.3")
     summary = _section(_analyst(report), "## 1. Executive summary")
     assert (
-        "_2 sentences of this section were left out; the bundle lists each with the reason._"
+        "_2 sentences of this section were left out; the bundle prints each with the reason._"
         in (summary)
     )
 

@@ -393,12 +393,12 @@ def test_a_held_sentence_left_unlisted_is_asked_once_more_and_then_kept() -> Non
     )
     assert len(reporter.asked) == 2
     assert HELD_UNLISTED_CODE in str(reporter.asked[1][-1].content)
-    # Kept on no source while the bound value's fact speaks of it: no source backs
-    # it, so it is left out and recorded with the refused keep's reason (T-568).
-    assert _limitations(report) == KEPT
-    assert done.summary["kept"] == 4 and done.summary["dropped"] == 1
-    (dropped,) = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert HELD in dropped["message"] and "not tied to this mutex here" in dropped["message"]
+    # Kept on no source while the bound value's fact speaks of it: the refusal is recorded
+    # with the keep's reason, and the sentence stands.
+    assert _limitations(report) == f"{HELD} {KEPT}"
+    assert done.summary["dropped"] == 0
+    kept_on = [r["message"] for r in done.tally.unresolved if r["code"] == HELD_KEPT_CODE]
+    assert any(HELD in m and "not tied to this mutex here" in m for m in kept_on)
     assert HELD_UNLISTED_CODE not in [r["code"] for r in done.tally.unresolved]
 
 

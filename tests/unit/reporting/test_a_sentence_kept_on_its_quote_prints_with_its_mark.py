@@ -1,8 +1,9 @@
 """A sentence kept as written on its quote is said to be one where its section ends.
 
-Where the agreement round's check refused a closing keep only on the words of what the sentence
-denies, and the whole quote stands in one sentence of a source the round leaves as it is, the
-composer's sentence stands as written (``KEPT_ON_ITS_QUOTE_CODE``, T-736). A mark behind each
+Reports stored by earlier versions record under a code of their own
+(``LEGACY_KEPT_ON_ITS_QUOTE_CODE``) a closing keep the agreement round's check refused only on
+the words of what the sentence denies, its quote standing whole in one sentence of a source
+(T-736). A mark behind each
 such sentence reads as if it were disputed, so the analyst report prints none: the section ends
 in one line saying how many of its sentences stand so, beside the line on those left out. A
 value cell of the single-file report the bundle prints, of the console and of the run comparison
@@ -17,7 +18,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from malspark.pipeline.validation import ValidationTally
+from malspark.pipeline.events import safe_finding_value
+from malspark.pipeline.validation import ValidationTally, Violation
 from malspark.reporting import section_agreement
 from malspark.reporting.models import (
     C2Channel,
@@ -35,8 +37,8 @@ from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import (
     AGREEMENT_PRODUCER,
     DROPPED_CODE,
-    KEPT_ON_ITS_QUOTE_CODE,
     KEPT_ON_ITS_QUOTE_MARK,
+    LEGACY_KEPT_ON_ITS_QUOTE_CODE,
     agreement_violations,
     apply_rows,
     passages_of,
@@ -92,6 +94,42 @@ def _keep(passage: str, sentence: str) -> dict[str, Any]:
     }
 
 
+def stored_message(label: str, source: str, quote: str, sentence: str) -> str:
+    """The record an earlier version wrote of a sentence kept on its quote."""
+    return (
+        f"The agreement question keeps a sentence of {safe_finding_value(label)} as written "
+        f"on {safe_finding_value(source)}, quoting {safe_finding_value(quote)!r}, which stands "
+        "whole in one sentence there, though the keep was refused only on the words of what the "
+        "sentence denies something of (agreement.keep_unquoted): "
+        f"{safe_finding_value(sentence)!r} stands as written."
+    )
+
+
+def stored_rows(report: MalwareReport, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The round applied to ``report`` as an earlier version did and stored it: each keep under
+    the code of its own it then had, which a stored report still holds."""
+    labels = {passage.id: passage.label for passage in passages_of(report)}
+    kept = [row for row in rows if row["decision"] == "keep"]
+    _counts, found = apply_rows(
+        {"sentences": [row for row in rows if row not in kept]}, passages_of(report)
+    )
+    found += [
+        Violation(
+            code=LEGACY_KEPT_ON_ITS_QUOTE_CODE,
+            message=stored_message(
+                labels[row["passage"]], row["sources"][0], row["quote"], row["sentence"]
+            ),
+            path="sentences.0",
+            answered=True,
+        )
+        for row in kept
+    ]
+    tally = ValidationTally()
+    tally.record_unresolved(AGREEMENT_PRODUCER, found)
+    report.run_summary = {"validation": tally.to_dict()}
+    return tally.unresolved
+
+
 def _rounded(report: MalwareReport) -> list[dict[str, Any]]:
     """The round applied to ``report``, its records stored as the run summary keeps them."""
     rows = [
@@ -101,11 +139,7 @@ def _rounded(report: MalwareReport) -> list[dict[str, Any]]:
         _keep("communications.1.encryption", CELL),
         {"passage": "conclusion", "sentence": LEFT, "decision": "drop", "reason": "unsure"},
     ]
-    _counts, found = apply_rows({"sentences": rows}, passages_of(report))
-    tally = ValidationTally()
-    tally.record_unresolved(AGREEMENT_PRODUCER, found)
-    report.run_summary = {"validation": tally.to_dict()}
-    return tally.unresolved
+    return stored_rows(report, rows)
 
 
 def _surfaces(report: MalwareReport) -> dict[str, str]:
@@ -120,7 +154,7 @@ def _surfaces(report: MalwareReport) -> dict[str, str]:
 def test_a_section_says_once_at_its_end_how_many_kept_sentences_it_prints() -> None:
     report = _report()
     rows = _rounded(report)
-    assert [row["code"] for row in rows].count(KEPT_ON_ITS_QUOTE_CODE) == 4
+    assert [row["code"] for row in rows].count(LEGACY_KEPT_ON_ITS_QUOTE_CODE) == 4
     assert len(LONG) > 200 and LONG not in str(rows)
     shown = _surfaces(report)
     analyst = shown["analyst"]
@@ -154,10 +188,7 @@ def test_two_kept_sentences_of_a_section_are_one_line_after_those_left_out() -> 
         {"passage": "conclusion", "sentence": LEFT, "decision": "drop", "reason": "unsure"},
         _keep("conclusion", KEPT),
     ]
-    _counts, found = apply_rows({"sentences": rows}, passages_of(report))
-    tally = ValidationTally()
-    tally.record_unresolved(AGREEMENT_PRODUCER, found)
-    report.run_summary = {"validation": tally.to_dict()}
+    stored_rows(report, rows)
     analyst = MarkdownRenderer(layout=ANALYST).render(report)
     assert analyst.count(_stands_as_written(2)) == 1
     assert _stands_as_written(2) == (
@@ -165,7 +196,7 @@ def test_two_kept_sentences_of_a_section_are_one_line_after_those_left_out() -> 
         "the quote given for each names too little of what it denies; the bundle lists each with "
         "its quote._"
     )
-    left = "_1 sentence of this section was left out; the bundle lists each with the reason._"
+    left = "_1 sentence of this section was left out; the bundle prints each with the reason._"
     assert f"{left} {ONE}" in analyst
 
 
@@ -179,7 +210,9 @@ def test_no_other_end_prints_the_mark() -> None:
     assert shown["analyst"].count(ONE) == 4
     unmarked = _report()
     unmarked.run_summary = {
-        "validation": {"unresolved": [r for r in rows if r["code"] != KEPT_ON_ITS_QUOTE_CODE]}
+        "validation": {
+            "unresolved": [r for r in rows if r["code"] != LEGACY_KEPT_ON_ITS_QUOTE_CODE]
+        }
     }
     for text in _surfaces(unmarked).values():
         assert KEPT_ON_ITS_QUOTE_MARK not in text and "as the report model wrote" not in text
@@ -201,10 +234,14 @@ def test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing() ->
     report.run_summary = {
         "validation": {
             "unresolved": [
-                {"agent": "agreement", "code": KEPT_ON_ITS_QUOTE_CODE, "message": f"{KEPT} kept."},
                 {
                     "agent": "agreement",
-                    "code": KEPT_ON_ITS_QUOTE_CODE,
+                    "code": LEGACY_KEPT_ON_ITS_QUOTE_CODE,
+                    "message": f"{KEPT} kept.",
+                },
+                {
+                    "agent": "agreement",
+                    "code": LEGACY_KEPT_ON_ITS_QUOTE_CODE,
                     "message": (
                         "The agreement question keeps a sentence of 7. Conclusion, line 9 as "
                         "written on command_and_control, quoting 'x', which stands whole in one "
@@ -258,11 +295,7 @@ def test_a_kept_sentence_with_an_escaped_command_is_counted_and_printed_as_recor
         process_tree=[ProcessNode(pid=1, ppid=0, name="cmd.exe", command_line=command)]
     )
     rows = [_keep("limitations", said)]
-    _counts, found = apply_rows({"sentences": rows}, passages_of(report))
-    assert KEPT_ON_ITS_QUOTE_CODE in [violation.code for violation in found]
-    tally = ValidationTally()
-    tally.record_unresolved(AGREEMENT_PRODUCER, found)
-    report.run_summary = {"validation": tally.to_dict()}
+    stored_rows(report, rows)
 
     analyst = _surfaces(report)["analyst"]
     section = next(part for part in analyst.split("\n## ") if "The collector named by" in part)

@@ -4,7 +4,7 @@
    "constant": "malspark.reporting.section_agreement:KEPT_ON_ITS_QUOTE_MARK",
    "condition": "after a value cell the agreement round kept as written on its quote, in the single-file report the bundle prints (channel protocol, encryption and packet layout; the encryption scheme's cipher, mode, library and IV), in the console's value cells, and beside a channel's protocol or encryption cell in the run comparison, shown and never compared; only where the cell holds the sentence its record names. The analyst report prints no mark: each section ends in one line counting such sentences (analyst._stands_as_written)",
    "basis": [
-    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): each agreement.kept_on_its_quote record's passage label and sentence (kept_on_its_quote_named)",
+    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows of earlier versions): each agreement.kept_on_its_quote record's passage label and sentence (kept_on_its_quote_named)",
     "the report's closing passages as stored (technical_analysis.analyst_conclusion and analyst_limitations, each capability bullet, the encryption scheme's and each channel's value cells): the sentence a record names, found by its words, also in the form the record stores it (kept_printed, holds_kept, kept_cell_said)"
    ],
    "test": [
@@ -19,7 +19,7 @@
    "constant": "malspark.reporting.section_agreement:_KEPT_HEAD",
    "condition": "within an agreement.kept_on_its_quote record's message (its opening, the words before its source, its last words), printed in the bundle's and the single-file report's list of unresolved findings; on a render it is read only to recognise such a record (kept_on_its_quote_named), never printed beside a sentence",
    "basis": [
-    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): the record's message as _kept_on_its_quote writes it"
+    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): the record's message as earlier versions wrote it"
    ],
    "test": [
     "tests/unit/reporting/test_the_console_marks_a_kept_cell_as_the_report_does.py::test_the_fixture_is_what_the_report_s_functions_give",
@@ -31,7 +31,7 @@
    "constant": "malspark.reporting.section_agreement:_KEPT_SOURCE",
    "condition": "within an agreement.kept_on_its_quote record's message (its opening, the words before its source, its last words), printed in the bundle's and the single-file report's list of unresolved findings; on a render it is read only to recognise such a record (kept_on_its_quote_named), never printed beside a sentence",
    "basis": [
-    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): the record's message as _kept_on_its_quote writes it"
+    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): the record's message as earlier versions wrote it"
    ],
    "test": [
     "tests/unit/reporting/test_the_console_marks_a_kept_cell_as_the_report_does.py::test_the_fixture_is_what_the_report_s_functions_give",
@@ -43,7 +43,7 @@
    "constant": "malspark.reporting.section_agreement:_KEPT_TAIL",
    "condition": "within an agreement.kept_on_its_quote record's message (its opening, the words before its source, its last words), printed in the bundle's and the single-file report's list of unresolved findings; on a render it is read only to recognise such a record (kept_on_its_quote_named), never printed beside a sentence",
    "basis": [
-    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): the record's message as _kept_on_its_quote writes it"
+    "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): the record's message as earlier versions wrote it"
    ],
    "test": [
     "tests/unit/reporting/test_the_console_marks_a_kept_cell_as_the_report_does.py::test_the_fixture_is_what_the_report_s_functions_give",
@@ -59,7 +59,7 @@
    ],
    "test": [
     "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_unanswered_in_the_first_turn_is_asked_again_told_what_it_is",
-    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so"
+    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_left_out_print_so"
    ],
    "text_digest": "b1a994fbdd2f49a10d92bdc7e93fa0ea68357b0df02c592b76ff57e8b9000e2e"
   },
@@ -71,7 +71,7 @@
    ],
    "test": [
     "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_unanswered_in_the_first_turn_is_asked_again_told_what_it_is",
-    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so"
+    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_left_out_print_so"
    ],
    "text_digest": "0ec4575c393d66550fcc06a8a73221c2b9ed4b0f451bd9455c1f5ca85ef76a2c"
   },
@@ -83,7 +83,7 @@
    ],
    "test": [
     "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_unanswered_in_the_first_turn_is_asked_again_told_what_it_is",
-    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so"
+    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_left_out_print_so"
    ],
    "text_digest": "2e03baa3b703f9bbd4ab7754b60d6f33c5d4389df5338c8a681cdeea854f0d3d"
   },
@@ -95,7 +95,7 @@
    ],
    "test": [
     "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_unanswered_in_the_first_turn_is_asked_again_told_what_it_is",
-    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so"
+    "tests/unit/reporting/test_a_value_cell_and_a_capability_bullet_are_answered_whole.py::test_a_cell_and_a_bullet_left_out_print_so"
    ],
    "text_digest": "66a17859651a91c750ba34d88946f992637d4603161e51c83217741bd2e8a558"
   },
@@ -106,7 +106,7 @@
     "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): a record or refusal naming a sentence of the limitations paragraph held to the failed calls"
    ],
    "test": [
-    "tests/unit/reporting/test_a_held_sentence_whose_last_answer_is_refused_is_left_out.py::test_a_held_sentence_whose_last_answer_is_refused_is_left_out",
+    "tests/unit/reporting/test_a_held_sentence_whose_last_answer_is_refused.py::test_a_held_sentence_whose_last_answer_is_refused_is_left_out",
     "tests/unit/reporting/test_a_sentence_kept_on_its_quote_prints_with_its_mark.py::test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing"
    ],
    "text_digest": "7c8a65c6c8870a76e30a335619c84def4484ac83d81792ec750eef7a2e37fb43"

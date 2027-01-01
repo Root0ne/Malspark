@@ -5,14 +5,11 @@ left out where every name its row gives is a source the round holds (a fact, a s
 passage, a debate round or a passage shown as a source only). Where the row also gave a name
 the round holds no source for, the same refused rewrite was not applied and the sentence
 printed as written, unmarked: a name that is no source decided the end. Now, after the last
-turn, such a sentence dev would print as written is left out and recorded where a refusal
-other than the unknown name stands and the row names a source the round holds, whatever else
-it names, and where the round read the rewrite as keeping the sentence and refused that keep,
-whatever the row names. The record names only the sources the round holds, and says so where
-none remain. A row refused only for an unknown name, a body sentence, and a sentence the
-platform qualifies with the ledger's listing fact end as before (T-895). Every sentence, name
-and id here is made up.
-"""
+turn, such a sentence is left out and recorded where a refusal other than the unknown name
+stands and the row names a source the round holds, whatever else it names. The record names
+only the sources the round holds. A row that names none of them, a row refused only for an
+unknown name, a body sentence, and a sentence the platform qualifies with the ledger's listing
+fact print as written (T-895). Every sentence, name and id here is made up."""
 
 from __future__ import annotations
 
@@ -132,16 +129,11 @@ def _conclusion(report: MalwareReport) -> str:
     return ta.analyst_conclusion.body
 
 
-# The record of the sentence left out, naming the source the round holds, and naming none.
+# The record of the sentence left out, naming the source the round holds.
 LEFT_OUT = (
     "The agreement question lists a sentence of 7. Conclusion as saying otherwise than "
     f"command_and_control, and no rewrite of it passed the checks: it is left out of the "
     f"section: {SAID!r}."
-)
-LEFT_OUT_ON_NONE = (
-    "The agreement question lists a sentence of 7. Conclusion, its row naming no source the "
-    f"round holds, and no rewrite of it passed the checks: it is left out of the section: "
-    f"{SAID!r}."
 )
 # The source without the sentence a keep could stand on: a keep of the closing sentence fails.
 BARE = DOCKS.split(" The parcel")[0]
@@ -167,16 +159,12 @@ def test_a_rewrite_read_as_keeping_the_sentence_is_left_out_whatever_the_row_nam
         assert records[0].stood == SAID
 
 
-def test_a_row_naming_only_names_the_round_does_not_hold_is_recorded_as_naming_no_source() -> None:
+def test_a_row_naming_only_names_the_round_does_not_hold_leaves_the_sentence_standing() -> None:
     for sources in ([NOWHERE], [NOWHERE, "introduction"]):
-        report = _report(SAID, docks=BARE)
-        assert {UNKNOWN_SOURCE_CODE, KEEP_UNQUOTED_CODE} <= _codes(
-            report, _rewrite(RECOUNTED, sources)
-        )
         report, counts, records = _applied(_rewrite(RECOUNTED, sources), docks=BARE)
-        assert _conclusion(report) == STAYS
-        assert counts["dropped"] == 1 and counts["not_applied"] == 0
-        assert [r.message for r in records] == [LEFT_OUT_ON_NONE]
+        assert _conclusion(report) == f"{STAYS} {SAID}"
+        assert counts["dropped"] == 0
+        assert DROPPED_CODE not in [r.code for r in records]
 
 
 def test_the_fact_itself_beside_an_unknown_name_is_left_out_on_another_refusal() -> None:
@@ -206,12 +194,8 @@ def test_a_row_refused_only_for_an_unknown_name_prints_as_written() -> None:
 
 def test_a_value_cell_and_a_capability_bullet_are_left_out_whatever_the_row_names() -> None:
     # Answered whole, a cell or a bullet whose rewrite is still refused is left out whatever
-    # its row names, as it is where every name is a source the round holds.
-    for sources in (
-        ["command_and_control"],
-        ["command_and_control", NOWHERE],
-        [NOWHERE],
-    ):
+    # its row names beside a source the round holds.
+    for sources in (["command_and_control"], ["command_and_control", NOWHERE]):
         for field in ("cell", "bullet"):
             report = _report(STAYS, docks=BARE)
             ta = report.technical_analysis
@@ -298,7 +282,6 @@ def test_a_section_left_empty_says_so_on_every_surface_as_the_held_row_does() ->
     for name, sources in (
         ("held", ["command_and_control"]),
         ("beside", ["command_and_control", NOWHERE]),
-        ("none", [NOWHERE]),
     ):
         report, counts, records = _applied(
             _rewrite(RECOUNTED, sources), conclusion=SAID, docks=BARE
@@ -307,21 +290,19 @@ def test_a_section_left_empty_says_so_on_every_surface_as_the_held_row_does() ->
         # The run summary holds one left-out record of the conclusion, its sentence whole.
         (row,) = [r for r in _stored(report, records) if r["code"] == DROPPED_CODE]
         assert row["subject"] == "conclusion" and row["stood"] == SAID
-        assert row["message"] == (LEFT_OUT_ON_NONE if name == "none" else LEFT_OUT)
+        assert row["message"] == LEFT_OUT
         shown[name] = _surfaces(report)
     # Every surface prints the row naming an unknown name beside the source as it prints the
     # row naming the source alone.
     assert shown["beside"] == shown["held"]
-    for name in ("held", "none"):
-        analyst, html, bundle = (shown[name][k] for k in ("analyst", "analyst.html", "bundle"))
-        for text in (analyst, html):
-            assert "The courier opens two pipes" not in text
-            assert (
-                "The conclusion the report model wrote was left out; the bundle lists each of its "
-                "sentences with the reason." in text
-            )
-            left = "1 sentence of this section was left out; the bundle lists each with the reason."
-            assert left in text
-        # The bundle lists the record, in its own words.
-        said = LEFT_OUT_ON_NONE if name == "none" else LEFT_OUT
-        assert f"`agreement.dropped` (agreement): {said[:120]}" in bundle
+    analyst, html, bundle = (shown["held"][k] for k in ("analyst", "analyst.html", "bundle"))
+    for text in (analyst, html):
+        assert "The courier opens two pipes" not in text
+        assert (
+            "The conclusion the report model wrote was left out; the bundle prints each of its "
+            "sentences with the reason." in text
+        )
+        left = "1 sentence of this section was left out; the bundle prints each with the reason."
+        assert left in text
+    # The bundle lists the record, in its own words.
+    assert f"`agreement.dropped` (agreement): {LEFT_OUT[:120]}" in bundle

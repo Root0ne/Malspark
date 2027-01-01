@@ -408,7 +408,7 @@ def test_a_numeric_confidence_is_worded_and_another_flag_leaves_its_sentence_out
     functionality = _section(_analyst(report), "## 5. Functionality")
     assert "It packs. It is malware with high confidence." in functionality
     assert "0.95" not in functionality and "0x5030" not in functionality
-    assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
+    assert "_1 sentence of this section was left out; the bundle prints each with the reason._" in (
         functionality
     )
 

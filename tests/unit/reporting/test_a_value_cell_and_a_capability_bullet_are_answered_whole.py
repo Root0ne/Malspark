@@ -2,13 +2,14 @@
 
 A channel's encryption cell said "Not established" beside a section 5 paragraph
 that states the cipher, and a summary bullet kept a reading the key findings had
-been rewritten away from: neither was asked about, so each printed as written.
+been rewritten away from: neither was asked about.
 Each value cell (a channel's protocol, encryption and packet layout; a scheme's
 cipher, mode, library and IV) and each capability bullet is now a passage the
 agreement question answers whole, as it answers a closing section: held for being
-that kind of field, never for its words. An answer that passes stands; a refused
-or missing one leaves the sentence out, a cell then printing "-" and a bullet not
-printed, recorded; where the question got no answer at all, they print as written.
+that kind of field, never for its words. An answer that passes stands. A drop leaves the
+sentence out, and so does a rewrite on a source the checks refuse again: a cell then
+prints "-", a bullet is not printed, and it is recorded. A sentence no source states
+otherwise of prints as written, whatever refuses its keep.
 The routes the first step opened are closed: a procedure left out prints "-", not
 an analyst's claim; a host purpose left out says so; a scheme cell left out prints
 "-" and where the reason stands. Every address, entry and name here is a neutral synthetic value.
@@ -139,31 +140,25 @@ def test_each_cell_and_bullet_is_a_passage_answered_whole_and_told_its_ends() ->
         'speaks of it, keep it with "sources": [] and "reason". Where it cannot be stated '
         'truly, answer "decision": "drop" with "reason".',
         "Of these, [capability_summary.1], [communications.1.encryption] are value cells and "
-        "capability bullets: for each sentence of them, if no answer for it passes the checks, "
-        "it is left out of the report; a bullet left with no sentence is not printed; a cell "
+        "capability bullets: for each sentence of them, a drop, or a rewrite on a source that the "
+        "checks refuse a second time, leaves it out of the report; a bullet left with no "
+        "sentence is not printed; a cell "
         'left with no sentence prints "-".',
     ]
 
 
-def test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so() -> None:
+def test_a_cell_and_a_bullet_left_out_print_so() -> None:
     report = _cells_and_bullet()
-    counts, records = _applied(report, [_at("limitations", _beside())])
+    rows = [
+        _at("limitations", _beside()),
+        _at("capability_summary.1", _row(BULLET, "drop", [], reason="said above")),
+        _at("communications.1.encryption", _row(CELL, "drop", [], reason="said above")),
+    ]
+    counts, records = _applied(report, rows)
     assert report.c2_channels[0].encryption == ""
     assert report.technical_analysis is not None
     assert report.technical_analysis.capability_summary[0].text == ""
     assert counts["dropped"] == 2
-    assert [r for r in records if r[0] == DROPPED_CODE] == [
-        (
-            DROPPED_CODE,
-            "capability_summary.1",
-            _left_out(_BULLET_LABEL, f"no answer was given for it; {_BULLET_WHOLE}", BULLET),
-        ),
-        (
-            DROPPED_CODE,
-            "communications.1.encryption",
-            _left_out(_CELL_LABEL, f"no answer was given for it; {_CELL_WHOLE}", CELL),
-        ),
-    ]
     bundle, analyst = _printed(report, records)
     left = "(left out; the evidence bundle gives the reason)"
     assert f"| HTTP channel | - | - | {left} | - | no evidence cited |" in bundle
@@ -173,21 +168,25 @@ def test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so() -> None:
     assert "\n- -\n" not in analyst
 
 
-def test_a_refused_answer_for_a_cell_leaves_it_out() -> None:
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        # A keep quoting nothing a source it names states.
+        [_row(CELL, "keep", ["ledger.1"], quote="x")],
+        # A rewrite naming no source of the round.
+        [_row(CELL, "rewrite", ["capability_summary.1"], rewrite="RC4 over it [ev_0999].")],
+    ],
+    ids=["no row", "a refused keep", "a rewrite on no source"],
+)
+def test_a_cell_no_source_says_otherwise_of_stands(rows: list[dict[str, Any]]) -> None:
     report = _cells_and_bullet()
-    # A keep quoting nothing a source it names states: refused, and left out.
-    keep = _at("communications.1.encryption", _row(CELL, "keep", ["ledger.1"], quote="x"))
-    counts, records = _applied(report, [keep, _at("limitations", _beside())])
-    assert report.c2_channels[0].encryption == ""
-    assert (
-        DROPPED_CODE,
-        "communications.1.encryption",
-        _left_out(
-            _CELL_LABEL,
-            "kept on no source a check accepts: ledger.1, quoting 'x': agreement.keep_unquoted",
-            CELL,
-        ),
-    ) in records
+    answered = [_at("communications.1.encryption", row) for row in rows]
+    counts, records = _applied(report, [*answered, _at("limitations", _beside())])
+    assert report.c2_channels[0].encryption == CELL
+    assert report.technical_analysis is not None
+    assert report.technical_analysis.capability_summary[0].text == BULLET
+    assert counts["dropped"] == 0 and DROPPED_CODE not in [code for code, _s, _m in records]
 
 
 def test_an_answer_that_passes_stands_in_a_cell_and_a_bullet() -> None:
@@ -230,34 +229,22 @@ class _Raising(_Reporter):
         raise TimeoutError("late")
 
 
-def test_no_answer_at_all_leaves_cells_and_bullets_as_written_and_held_sentences_out() -> None:
+def test_no_answer_at_all_leaves_everything_as_written() -> None:
     report = _cells_and_bullet(background=f"{FIRST} {_UNKNOWN}")
     done = _ask(report, _Raising())
-    # A failed call blanks no table and no summary; what the ledger's lines hold is left out.
     assert report.c2_channels[0].encryption == CELL
     assert report.technical_analysis is not None
     assert report.technical_analysis.capability_summary[0].text == BULLET
-    assert report.intro_background == FIRST
-    assert [
-        (r["subject"], r["message"]) for r in done.tally.unresolved if r["code"] == DROPPED_CODE
-    ] == [
-        (
-            "introduction",
-            _left_out(
-                "12.3 Background",
-                "the agreement question got no answer at all; held on what ledger.1 holds lines on",
-                _UNKNOWN,
-            ),
-        )
-    ]
+    assert report.intro_background == f"{FIRST} {_UNKNOWN}"
+    assert DROPPED_CODE not in [r["code"] for r in done.tally.unresolved]
 
 
 _WHOLE_ENDS = (
     "List it: rewrite it on the source that states otherwise, citing an entry that source "
     'cites; keep it naming the source you read and found agreeing, with "quote": its words '
     'that state the same thing, copied exactly, or with "sources": [] and "reason" where no '
-    'source speaks of it; or drop it with "reason". If no answer for it passes the checks, it '
-    "is left out of the report, and "
+    'source speaks of it; or drop it with "reason". A drop, or a rewrite on a source that the '
+    "checks refuse a second time, leaves it out of the report, and "
 )
 
 
@@ -321,17 +308,9 @@ def test_a_scheme_cell_left_out_prints_a_dash_in_its_row() -> None:
     report = _report(FIRST)
     assert report.technical_analysis is not None
     report.technical_analysis.encryption_scheme = EncryptionScheme(cipher="RC4 [ev_0107].")
-    counts, records = _applied(report, [_at("limitations", _beside())])
+    drop = _at("encryption_scheme.cipher", _row("RC4 [ev_0107].", "drop", [], reason="said above"))
+    _counts, records = _applied(report, [drop, _at("limitations", _beside())])
     assert report.technical_analysis.encryption_scheme.cipher == ""
-    assert (
-        DROPPED_CODE,
-        "encryption_scheme.cipher",
-        _left_out(
-            "5. Technical analysis, encryption scheme, cipher",
-            f"no answer was given for it; {_CELL_WHOLE}",
-            "RC4 [ev_0107].",
-        ),
-    ) in records
     bundle, _analyst = _printed(report, records)
     assert "| Cipher | (left out; the evidence bundle gives the reason) |" in bundle
 
@@ -394,21 +373,14 @@ def test_a_procedure_left_out_prints_a_dash_and_no_analyst_claim() -> None:
     assert "rolling XOR key" in row
 
 
-def test_a_cell_refused_in_the_first_turn_and_not_answered_again_is_left_out_as_refused() -> None:
+def test_a_cell_refused_in_the_first_turn_and_not_answered_again_stands_and_is_recorded() -> None:
     report = _cells_and_bullet()
     keep = _at("communications.1.encryption", _row(CELL, "keep", ["string_resolution"], quote="x"))
     others = [_at("limitations", _beside()), _at("capability_summary.1", _row(BULLET, "keep", []))]
     done = _ask(report, _Reporter({"sentences": [keep, *others]}, {"sentences": others}))
-    assert report.c2_channels[0].encryption == ""
-    assert (
-        "communications.1.encryption",
-        _left_out(
-            _CELL_LABEL,
-            "kept on no source a check accepts: string_resolution, quoting 'x': "
-            "agreement.keep_unquoted",
-            CELL,
-        ),
-    ) in [(r["subject"], r["message"]) for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
+    assert report.c2_channels[0].encryption == CELL
+    codes = [r["code"] for r in done.tally.unresolved]
+    assert "agreement.keep_unquoted" in codes and DROPPED_CODE not in codes
 
 
 def test_a_cell_or_bullet_never_takes_a_closing_sentence_s_name_fact(monkeypatch: Any) -> None:
@@ -544,30 +516,18 @@ def test_a_quote_shorter_than_the_floor_is_refused_for_that_and_told_the_end() -
     ]
 
 
-def test_a_refused_rewrite_of_a_cell_is_left_out_for_its_refusal() -> None:
+def test_a_rewrite_of_a_cell_on_a_source_refused_again_leaves_it_out() -> None:
     report = _with_section_5()
     rewrite = _at(
         "communications.1.encryption",
-        _row(CELL, "rewrite", ["capability_summary.1"], rewrite="RC4 over each report [ev_0999]."),
+        _row(CELL, "rewrite", ["string_resolution"], rewrite="RC4 over each report [ev_0999]."),
     )
     bullet = _at("capability_summary.1", _row(BULLET, "keep", [], reason="no source speaks of it"))
-    counts, records = _applied(report, [rewrite, _at("limitations", _beside()), bullet])
+    _counts, records = _applied(report, [rewrite, _at("limitations", _beside()), bullet])
     assert report.c2_channels[0].encryption == ""
-    assert [r for r in records if r[0] == DROPPED_CODE] == [
-        (
-            DROPPED_CODE,
-            "communications.1.encryption",
-            _CELL_LEFT_OUT_REFUSED,
-        )
+    assert [subject for code, subject, _message in records if code == DROPPED_CODE] == [
+        "communications.1.encryption"
     ]
-
-
-_CELL_LEFT_OUT_REFUSED = (
-    "The agreement question leaves a sentence of 5. Technical analysis, channel row 1, "
-    "encryption out of the section (no rewrite of it passed the checks; a table cell, every "
-    "sentence of which is answered: agreement.unknown_source, agreement.rewrite_cites_elsewhere, "
-    "agreement.rewrite_ungrounded, report.citation_not_evidence): 'Not established.'."
-)
 
 
 def test_the_system_prompt_keeps_only_a_passage_marked_read_only_as_written() -> None:
@@ -635,8 +595,9 @@ _PASSING_ENDS = (
     "every sentence of which is answered: rewrite it on the source that states otherwise, "
     "citing an entry that source cites; keep it naming the source you read and found agreeing, "
     'with "quote": its words that state the same thing, copied exactly, or with "sources": [] '
-    'and "reason" where no source speaks of it; or drop it with "reason". If no answer for it '
-    "passes the checks, it is left out of the report, and "
+    'and "reason" where no source speaks of it; or drop it with "reason". A drop, or a rewrite '
+    "on a source that the "
+    "checks refuse a second time, leaves it out of the report, and "
 )
 _CELL_TOLD = (
     f"communications.1.encryption is a table cell, {_PASSING_ENDS}a cell left with no sentence "
@@ -887,8 +848,9 @@ def test_a_cell_the_ledger_holds_is_asked_again_after_an_empty_answer_told_its_e
             "keep of it as written is refused, and the same words with a citation added are a "
             "keep; rewrite it in your own words on the lines shown, citing the entry they come "
             "from, saying what the lines show and what stays unknown, each denial in it "
-            "followed at once by the entry it rests on, one shown for it, or drop it. If no "
-            "answer for it passes the checks, it is left out of the report, and a cell left "
+            "followed at once by the entry it rests on, one shown for it, or drop it. A drop, or "
+            "a rewrite on a source that the "
+            "checks refuse a second time, leaves it out of the report, and a cell left "
             'with no sentence prints "-". Answer with every row again, this one included.',
         ),
         (
@@ -917,8 +879,10 @@ def test_a_refusal_for_a_cell_the_ledger_holds_says_what_it_is_once() -> None:
             "it as written is refused, and the same words with a citation added are a keep; "
             "rewrite it in your own words on the lines shown, citing the entry they come from, "
             "saying what the lines show and what stays unknown, each denial in it followed at "
-            "once by the entry it rests on, one shown for it, or drop it. If no answer for it "
-            "passes the checks, it is left out of the report, and a cell left with no sentence "
+            "once by the entry it rests on, one shown for it, or drop it. A drop, or a rewrite "
+            "on a source that the "
+            "checks refuse a second time, leaves it out of the report, and a cell left with no "
+            "sentence "
             'prints "-". communications.1.encryption is a table cell, every sentence of which is '
             "answered.",
         )

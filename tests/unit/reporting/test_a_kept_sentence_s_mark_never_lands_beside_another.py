@@ -16,7 +16,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from malspark.pipeline.validation import ValidationTally
 from malspark.reporting.models import (
     C2Channel,
     FileHashes,
@@ -31,15 +30,13 @@ from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.run_diff import CHANGED, UNCHANGED, RunRecord, diff_runs
 from malspark.reporting.section_agreement import (
-    AGREEMENT_PRODUCER,
-    KEPT_ON_ITS_QUOTE_CODE,
     KEPT_ON_ITS_QUOTE_MARK,
-    apply_rows,
+    LEGACY_KEPT_ON_ITS_QUOTE_CODE,
     channel_cell_label,
     kept_on_its_quote,
     kept_printed,
-    passages_of,
 )
+from tests.unit.reporting.test_a_sentence_kept_on_its_quote_prints_with_its_mark import stored_rows
 
 MARK = f"**[{KEPT_ON_ITS_QUOTE_MARK}]**"
 ONE = _stands_as_written(1)
@@ -106,11 +103,8 @@ def _keep(passage: str, sentence: str) -> dict[str, Any]:
 
 def _rounded(report: MalwareReport, *rows: dict[str, Any]) -> list[dict[str, Any]]:
     """The round applied to ``report``, its records stored as the run summary keeps them."""
-    _counts, found = apply_rows({"sentences": list(rows)}, passages_of(report))
-    tally = ValidationTally()
-    tally.record_unresolved(AGREEMENT_PRODUCER, found)
-    report.run_summary = {"validation": tally.to_dict()}
-    kept = [row for row in tally.unresolved if row["code"] == KEPT_ON_ITS_QUOTE_CODE]
+    stored = stored_rows(report, list(rows))
+    kept = [row for row in stored if row["code"] == LEGACY_KEPT_ON_ITS_QUOTE_CODE]
     assert len(kept) == len(rows)
     return kept
 

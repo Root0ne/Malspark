@@ -164,6 +164,8 @@ def test_three_periods_inside_a_quoted_text_end_no_sentence(text: str) -> None:
         ('It prints "a..." it then exits.', ['It prints "a..."', "it then exits."]),
         ("It waits ... /etc/passwd is not read.", ["It waits ...", "/etc/passwd is not read."]),
         ("It waits ... /F is not passed.", ["It waits ...", "/F is not passed."]),
+        # A name given a value opens none: the words between are left out of a command.
+        ("It runs sc create ... binPath= it.", ["It runs sc create ... binPath= it."]),
         ("It takes /a ... /z as options.", ["It takes /a ...", "/z as options."]),
         # A citation closes its statement.
         ("It reads keys [ev_0001]... it exits.", ["It reads keys [ev_0001]...", "it exits."]),
@@ -342,7 +344,7 @@ def test_a_whole_field_answer_is_refused_for_what_any_of_its_sentences_is() -> N
     assert SENTENCE_NOT_FOUND_CODE not in {v.code for v in whole}
 
 
-def test_a_refused_whole_field_answer_leaves_out_only_the_sentence_it_ends_on() -> None:
+def test_a_refused_whole_field_answer_leaves_each_sentence_standing() -> None:
     from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_the_ledger import (  # noqa: E501
         _UNKNOWN,
     )
@@ -356,10 +358,9 @@ def test_a_refused_whole_field_answer_leaves_out_only_the_sentence_it_ends_on() 
     }
     counts, found = _answered(report, [keep])
     assert "agreement.keep_unquoted" in {v.code for v in found}
-    # The held sentence the refused keep ends on is left out; the other stands, as it
-    # would where the same keep answered each sentence apart.
-    assert report.intro_background == body
-    assert counts["dropped"] == 1
+    # Each sentence stands, as it would where the same keep answered each apart.
+    assert report.intro_background == f"{body} {_UNKNOWN}"
+    assert counts["dropped"] == 0
 
 
 def test_a_whole_field_answer_lists_every_sentence_of_it() -> None:

@@ -532,7 +532,7 @@ def _fact_and_judge(row: dict[str, Any], *, held: bool) -> tuple[MalwareReport, 
     from malspark.pipeline.validation import EntryTexts
 
     if held:
-        from tests.unit.reporting.test_a_held_sentence_no_answer_passes_for_is_left_out import (
+        from tests.unit.reporting.test_a_held_sentence_no_answer_passes_for_stands import (
             _ledger,
             _on_fact_and_held,
         )
@@ -778,12 +778,13 @@ def test_the_refusal_on_a_judge_passage_tells_the_end_the_round_gives(decision: 
     assert "of the judge's decision" in found[0].message
     assert "stands as written" not in said
     assert all(
-        v.message.count("If no answer for it passes the checks, it is left out") == 1 for v in found
+        v.message.count("that the checks refuse a second time, leaves it out") == 1 for v in found
     )
     counts, records = apply_rows(
         {"sentences": [row]}, passages_of(report, entries=ledger), citable=citable
     )
-    assert counts["dropped"] == 1 and held not in report.technical_analysis.string_resolution.body  # type: ignore[union-attr]
+    # The decision names the technique and states nothing otherwise of the sentence.
+    assert counts["dropped"] == 0 and held in report.technical_analysis.string_resolution.body  # type: ignore[union-attr]
     assert agreement.JUDGE_LEFT_OUT_CODE not in [v.code for v in records]
 
     # A sentence nothing holds is told no end, and stands as written.

@@ -300,7 +300,13 @@ def only_hedges(sentence: str, *, looked_up: bool = False) -> bool:
 _TOPIC_WORDS = 7
 _OWN_VERB = re.compile(
     r"\b(?:is|are|was|were|be|been|has|have|had|does|do|did|can|could|may|might|must|should|will"
-    r"|it|they|we|this|these|that|there|the|an?)\b",
+    r"|exists?|it|they|we|this|these|that|there|the|an?)\b",
+    re.IGNORECASE,
+)
+# Things told by where they are or are not ("Items not in the list."). Nothing but a noun stands
+# before a bare "not", or right after an opening word in "ed" and before where it is.
+_PLACED_THINGS = re.compile(
+    r"(?:\w+s\s+not|\w+ed\s+\w+s)\s+(?:in|of|on|at|from)\s+(?:the\s+|an?\s+)?[\w-]+[.:]?",
     re.IGNORECASE,
 )
 
@@ -308,8 +314,10 @@ _OWN_VERB = re.compile(
 def only_names_its_topic(sentence: str) -> bool:
     """Whether ``sentence`` only names what follows ("Scheduled tasks."): a few plain words with
     no article, pronoun or auxiliary among them, no value, and no word with a verb's ending but
-    where a phrase of it ends."""
+    where a phrase of it ends; or things and where they are (``_PLACED_THINGS``)."""
     said = sentence.strip()
+    if _PLACED_THINGS.fullmatch(said):
+        return not checkable_values(said)
     words = said.rstrip(".:").split()
     if (
         not 0 < len(words) <= _TOPIC_WORDS
@@ -318,8 +326,8 @@ def only_names_its_topic(sentence: str) -> bool:
         or carries_negation(said)
     ):
         return False
-    # The first word is written with a capital as a sentence is.
-    if checkable_values(said):
+    # An abbreviation ("LAN") names a kind of thing, every other value one thing.
+    if any(not (value.isalpha() and value.isupper()) for value in checkable_values(said)):
         return False
     return not any(
         re.search(r"[^sui]s$", word.lower()) and word[-1].isalpha() and after not in ("and", "or")

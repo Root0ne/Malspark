@@ -1,19 +1,14 @@
-"""A sentence the ledger's own lines hold ends as an answer that passes, or is left out.
+"""A sentence that denies something of a name the run holds ends as its answer, or stands.
 
-The agreement question holds a sentence that denies something of a name the run
-holds, a limitations sentence naming a failed call a later call redid, and one
-saying such a call failed (T-600). A rewrite of one could restate its denial
-behind a citation written in another clause, and a held sentence the answer
-never listed printed as it stood. Now a rewrite of a held sentence follows each
-clause denying something (the clause splitter's own clauses) with a citation of
-an entry shown for that sentence; a held sentence no answer passing the checks
-answers after the retry, refused or never answered, is left out and recorded
-with the reason; a drop of one is an answer in the body too; where the platform
-already changes such a sentence or leaves it out, that end stands with its own
-record; and a printed line saying nothing was written for a passage says how
-many of its sentences were left out. Every address, entry and name here is
-a neutral synthetic value.
-"""
+The agreement question holds a sentence that denies something of a name the run holds, a
+limitations sentence naming a failed call a later call redid, and one saying such a call
+failed (T-600). A rewrite of one follows each clause denying something (the clause splitter's
+own clauses) with a citation of an entry shown for that sentence; a drop of one is an answer in
+the body too. That the ledger holds lines on a name states nothing otherwise: such a sentence
+stands where no answer comes or its keep is refused, and the refusal is recorded. Only what the
+ledger itself says otherwise of is left out without an answer. A printed line saying nothing was
+written for a passage says how many of its sentences were left out. Every address, entry and
+name here is a neutral synthetic value."""
 
 from __future__ import annotations
 
@@ -48,7 +43,10 @@ from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_
 
 # A sentence of the same passage no gate holds, which stays where it stands.
 FIRST = "The gate reads a host mode [ev_0107]."
-_LEFT_OUT = "If no answer for it passes the checks, it is left out of the report."
+_LEFT_OUT = (
+    "A drop, or a rewrite on a source that the checks refuse a second time, leaves it out of the "
+    "report."
+)
 # The entries the round is shown for the held sentence: the ones ledger.1 cites.
 _SHOWN = "ev_0102, ev_0107, ev_0109"
 
@@ -170,21 +168,15 @@ def test_a_rewrite_with_no_denial_stands_and_two_denials_each_need_their_own() -
     assert findings == [] and records == [(REWRITTEN_CODE, "", _rewritten(both))]
 
 
-def test_a_held_sentence_no_turn_answers_is_left_out_with_the_reason() -> None:
+def test_a_held_sentence_no_turn_answers_stands() -> None:
     report = _background()
     # Both turns answer the sentence beside it alone.
     beside = {**_row(FIRST, "keep", ["ledger.1"]), "passage": "introduction"}
     reporter = _Reporter({"sentences": [beside]}, {"sentences": [beside]})
     done = _ask(report, reporter)
-    assert report.intro_background == FIRST
-    assert done.summary["dropped"] == 1
-    records = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert [(r["subject"], r["message"]) for r in records] == [
-        (
-            "introduction",
-            _left_out("no answer was given for it; held on what ledger.1 holds lines on"),
-        )
-    ]
+    assert report.intro_background == f"{FIRST} {_UNKNOWN}"
+    assert done.summary["dropped"] == 0
+    assert not [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
     # The retry asked about it was told what becomes of it.
     retry = str(reporter.asked[1][-1].content)
     assert _LEFT_OUT in retry
@@ -206,24 +198,19 @@ def test_a_held_sentence_answered_only_in_the_retry_stands_on_that_answer() -> N
         'keep it naming that fact, with "quote": words inside one of its rows that name what the '
         "sentence names, copied exactly; or rewrite it in your own words on the lines shown, "
         "citing an entry the fact cites, each denial in it followed at once by the entry it "
-        "rests on, one shown for it; or drop it; if no answer for it passes the checks, it is "
-        "left out of the report"
+        "rests on, one shown for it; or drop it; a drop, or a rewrite on a source that the checks "
+        "refuse a second time, leaves it out of the report"
     ) in str(reporter.asked[0][-1].content)
 
 
-def test_a_held_sentence_refused_in_the_first_turn_and_not_answered_again_is_left_out() -> None:
+def test_a_held_sentence_refused_in_the_first_turn_and_not_answered_again_stands() -> None:
     report = _background()
     keep = {**_row(_UNKNOWN, "keep", [], reason="no source states it"), "passage": "introduction"}
     done = _ask(report, _Reporter({"sentences": [keep]}, {"sentences": []}))
-    # The refused row stays its last answer through the merge: left out as refused.
-    assert report.intro_background == FIRST
-    records = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert [r["message"] for r in records] == [
-        _left_out(
-            "its last answer, a keep, was refused; held on what ledger.1 holds lines on: "
-            f"{KEEP_UNQUOTED_CODE}"
-        )
-    ]
+    # No source states otherwise of it: the refusal of its keep is recorded, and it stands.
+    assert report.intro_background == f"{FIRST} {_UNKNOWN}"
+    codes = [r["code"] for r in done.tally.unresolved]
+    assert KEEP_UNQUOTED_CODE in codes and DROPPED_CODE not in codes
 
 
 def test_a_drop_of_a_held_body_sentence_is_an_answer() -> None:
@@ -252,7 +239,8 @@ def test_a_drop_of_a_held_body_sentence_is_an_answer() -> None:
         "capability bullet, or one the ledger's lines hold, is left out; answer the sentence "
         "of introduction with keep or rewrite.",
     ) in findings
-    assert counts["not_applied"] == 1 and report.intro_background == FIRST
+    assert counts["not_applied"] == 1
+    assert report.intro_background == f"{FIRST} {_UNKNOWN}"
 
 
 def test_a_closing_sentence_the_platform_already_leaves_out_has_its_one_record() -> None:
@@ -336,7 +324,8 @@ def test_a_section_5_sentence_on_a_fact_and_held_is_qualified_as_before() -> Non
 def test_a_subsection_whose_only_sentence_is_left_out_says_so_in_print() -> None:
     report = _report(FIRST)
     report.technical_analysis.discovery = TechnicalSubsection(title="Discovery", body=_UNKNOWN)
-    done = _ask(report, _Reporter({"sentences": []}, {"sentences": []}))
+    drop = {**_row(_UNKNOWN, "drop", [], reason="said above"), "passage": "discovery"}
+    done = _ask(report, _Reporter({"sentences": [drop]}, {"sentences": [drop]}))
     assert report.technical_analysis.discovery.body == ""
     report.run_summary = {"validation": {"retries": 1, "unresolved": done.tally.unresolved}}
     # The bundle's line for the subsection says its one sentence was left out; the
@@ -362,7 +351,9 @@ def test_a_summary_emptied_with_its_findings_says_so_in_print() -> None:
     report = _report(FIRST)
     report.executive_summary = _UNKNOWN
     report.key_findings = [KeyFinding(text=_UNKNOWN)]
-    done = _ask(report, _Reporter({"sentences": []}, {"sentences": []}))
+    drop = _row(_UNKNOWN, "drop", [], reason="said above")
+    rows = {"sentences": [{**drop, "passage": p} for p in ("executive_summary", "key_findings.1")]}
+    done = _ask(report, _Reporter(rows, rows))
     assert report.executive_summary == "" and report.key_findings[0].text == ""
     assert {r["subject"] for r in done.tally.unresolved if r["code"] == DROPPED_CODE} >= {
         "executive_summary",

@@ -2672,6 +2672,9 @@ class FlaggedStatement(BaseModel):
     # writer is ever asked about (``validation.RECORDED_ONLY_CODES``), whose mark says
     # only what the platform found.
     asked: bool = True
+    # The one entry that holds the values its cited entries do not, where code found exactly
+    # one: the analyst report cites it beside the entries the sentence names.
+    right_entry: str = Field(default="", exclude_if=lambda value: not value)
     # A sentence the agreement round left out of the analyst report, a state of its own: the
     # places of that report it is left out of (``section_agreement.passages_of``), each that
     # prints the text in its writer's own words; empty for a sentence left standing. The

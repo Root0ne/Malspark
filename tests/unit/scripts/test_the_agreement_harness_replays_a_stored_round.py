@@ -208,7 +208,6 @@ def _stubbed(monkeypatch: pytest.MonkeyPatch) -> None:
                 "not_applied",
                 "dropped",
                 "qualified",
-                "kept_on_quote",
             ),
             0,
         ), []
@@ -456,7 +455,7 @@ def _labels(tmp_path: Path) -> Path:
 def test_a_run_whose_retry_answer_is_not_stored_is_marked_first_turn_only_everywhere(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run, _after, _done, _given = _stored_run(tmp_path, keep_answers=False)
+    run, _after, _done, _given = _stored_run(tmp_path, keep_answers=False, answers=_ANSWERS[::-1])
     found = harness.recover(run)
     assert found.case is not None and found.first_turn_only
 
@@ -647,7 +646,7 @@ def test_a_run_whose_facts_differ_is_marked_with_the_kinds_on_every_line_when_al
 def test_the_lines_against_the_stored_round_and_the_summary_carry_the_marks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run, _after, _done, _given = _stored_run(tmp_path, keep_answers=False)
+    run, _after, _done, _given = _stored_run(tmp_path, keep_answers=False, answers=_ANSWERS[::-1])
     found = harness.recover(run)
     assert found.case is not None
     record = harness.replay_case(found.case)
@@ -1315,6 +1314,17 @@ def _newly_ended(record: dict[str, Any]) -> set[str]:
     }
 
 
+def _left_out_as_stored(run: Path) -> set[str]:
+    """The passages whose stored round left a sentence out: one it refused only for its source or
+    its quote, or had no answer for, stands now."""
+    summary = json.loads((run / "report.json").read_bytes())["run_summary"]
+    return {
+        str(row.get("subject"))
+        for row in summary["validation"]["unresolved"]
+        if row["code"] == section_agreement.DROPPED_CODE
+    }
+
+
 def _unlisted_as_stored(build: Callable[..., Any]) -> Callable[..., Any]:
     """The facts ``build`` gives, on code no entry lists in the words the stored runs were
     shown."""
@@ -1342,13 +1352,26 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
 ) -> None:
     """Every end but the wording of a refusal: a stored run keeps the message its own build
     wrote, and a later build may say the same refusal in other words."""
-    # The stored runs were asked before a cell of values alone could stand on its entries, and
-    # before the fact on the sandbox's start called the report's number of a process one, and
-    # before a fact on code no entry lists named the answers read as code.
-    monkeypatch.setattr(section_agreement, "_values_alone", lambda *_: False)
+    # The stored runs were asked before the fact on the sandbox's start called the report's
+    # number of a process one, and before a fact on code no entry lists named the answers read
+    # as code.
     monkeypatch.setattr(evidence_bundles, "_process_named", lambda node: f"pid {node.pid}")
     unlisted = section_agreement._NOT_LISTED.removesuffix(" in an answer read as code")
     monkeypatch.setattr(section_agreement, "_NOT_LISTED", unlisted)
+    # They were told, too, that a sentence no answer of which passes is left out, whatever it
+    # was asked about for.
+    monkeypatch.setattr(section_agreement, "_REFUSED_TWICE_END", section_agreement._LEFT_OUT_END)
+    verbatim = (
+        "a keep no check passes, or a refused drop naming such a source, leaves it out of the "
+        "analyst report, which the bundle prints whole; a drop naming no such source is recorded "
+        "as asked about and left standing"
+    )
+    said = section_agreement._sentence_start(section_agreement._VERBATIM_LEFT_OUT)
+    asked = section_agreement._VERBATIM_TASK.replace(
+        said, section_agreement._sentence_start(verbatim)
+    )
+    monkeypatch.setattr(section_agreement, "_VERBATIM_TASK", asked)
+    monkeypatch.setattr(section_agreement, "_VERBATIM_LEFT_OUT", verbatim)
     for name in ("_ledger_passages", "_inventory_passages"):
         built = _unlisted_as_stored(getattr(section_agreement, name))
         monkeypatch.setattr(section_agreement, name, built)
@@ -1372,7 +1395,7 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
         assert found.case is not None and record is not None
         differing = harness.against_stored(run, found.case, record)
         differing = [d for d in differing if not _REWORDED_RE.fullmatch(d)]
-        ended = _newly_ended(record)
+        ended = _newly_ended(record) | _left_out_as_stored(run)
         if ended:
             # Stored before the round had these rules: the passages they end may differ, and
             # with them the run's records and counts. Every other passage prints as stored.

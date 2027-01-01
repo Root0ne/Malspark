@@ -109,15 +109,18 @@ def _description(report: MalwareReport | dict[str, Any], technique_id: str) -> s
 
 
 def _left_out_by_the_round(report: MalwareReport) -> MalwareReport:
-    """The claim's first sentence left out through the round's own code: a keep on a quote
-    no check passes."""
+    """The claim's first sentence left out through the round's own code: a drop naming
+    the source it contradicts."""
     row = {
         "passage": "attack_claim.T1486",
         "sentence": FIRST,
-        "decision": "keep",
-        "sources": ["executive_summary"],
-        "quote": "Routine 0x5b20 returns zero",
+        "decision": "drop",
+        "sources": ["payloads"],
+        "reason": "the files are only listed",
     }
+    body = TechnicalSubsection(title="Payloads", body="Routine 0x5b20 lists each file [ev_0002].")
+    held = report.technical_analysis or TechnicalAnalysis()
+    report.technical_analysis = held.model_copy(update={"payloads": body})
     counts, _found = apply_rows({"sentences": [row]}, passages_of(report))
     assert counts["dropped"] == 1
     assert [f.left_out for f in report.flagged_statements] == [["attack_claim.T1486"]]

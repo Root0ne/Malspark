@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -55,7 +54,6 @@ from malspark.reporting.section_agreement import (
     FAILURE_REDONE_CODE,
     HELD_KEPT_CODE,
     KEEP_UNQUOTED_CODE,
-    KEPT_ON_ITS_QUOTE_CODE,
     QUALIFIED_CODE,
     REWRITTEN_CODE,
     UNKNOWN_PASSAGE_CODE,
@@ -711,202 +709,36 @@ def test_haiku12_s_true_limitation_kept_on_the_named_source_stands() -> None:
     counts, records = apply_rows({"sentences": [row]}, passages)
     assert said["TASK"] in _limitations(report)
     assert counts["held_kept"] == 1
-    # Only the sentences the ledger's own lines hold that no row answers are left out, and
-    # each sentence of a value cell or a capability bullet no row answers (T-600).
-    whole = _whole_unanswered()
-    assert len(whole) == 15
-    assert counts["dropped"] == 3 + len(whole)
-    assert sorted(v.message for v in records if v.code == DROPPED_CODE) == sorted(
-        [_UNANSWERED_EVASION, _UNANSWERED_PAYLOADS, _UNANSWERED_LIMITATIONS, *whole]
-    )
+    # Of the sentences no row answers only the one a later call redid is left out.
+    (dropped,) = [v for v in records if v.code == DROPPED_CODE]
+    assert counts["dropped"] == 1 and "no answer was given for it" in dropped.message
     # Tied by its address alone (review r4): recorded, as no subject word backs it.
     (held,) = [v for v in records if v.code == HELD_KEPT_CODE]
     assert "resting on fewer than two" in held.message
 
 
-# haiku12's sentences the ledger's own lines hold that the rows below never answer: each is
-# left out with that reason (T-600).
-_UNANSWERED_EVASION = (
-    "The agreement question leaves a sentence of 5. Technical analysis, 'Defense Evasion & "
-    "Anti-Forensics' out of the section (no answer was given for it; held on what ledger.1 "
-    "holds lines on): 'Confidence is moderate: the information-class values passed to "
-    "SetFileInformationByHandle were not established.'."
-)
-_UNANSWERED_PAYLOADS = (
-    "The agreement question leaves a sentence of 5. Technical analysis, 'Payloads and Dropped "
-    "Files' out of the section (no answer was given for it; held on what ledger.2 holds lines "
-    "on): \"The sample's own exports are extra, follower, run and scub [ev_0004], so the named "
-    "export is not among them; we assess that the launch would not resolve to an export of "
-    'this file, although the DLL be…".'
-)
-_LIMITATIONS_LABEL = (
-    "11. Limitations, the composed paragraph (each sentence saying a call failed or a reading "
-    "could not be made is held to the failed calls, the tools not run, the recorded "
-    "limitations and the open questi…"
-)
-_UNANSWERED_LIMITATIONS = (
-    f"The agreement question leaves a sentence of {_LIMITATIONS_LABEL} out of the section (no "
-    "answer was given for it; saying a call failed that a later call redid (ev_0078 and "
-    "ev_0079 and ev_0138)): 'The decompiler and disassembler calls for several functions "
-    "failed, so some routine bodies were read from the function index and decoded-string "
-    "references alone [ev_0025].'."
-)
-_UNANSWERED = (_UNANSWERED_EVASION, _UNANSWERED_PAYLOADS, _UNANSWERED_LIMITATIONS)
-
-
-# haiku12's value cells and capability bullets, each sentence as its record of one left out
-# writes it (a long one cut): the rows below answer none of them (T-600).
-_BULLET = "1. Executive summary"
-_CELL = "5. Technical analysis"
-_HAIKU12_WHOLE = (
-    (
-        "capability bullet 1",
-        _BULLET,
-        "The sample is a C2-driven loader whose code builds a counter-coded POST beacon, "
-        "RC4-encrypts and base64-encodes it, and sends it through WinINet to the decoded "
-        "base URLs https://titnovacrion.top/… an…",
-    ),
-    (
-        "capability bullet 2",
-        _BULLET,
-        "Routine 0x4110 formats DLL file names under AppData from the decoded %s%d.dll "
-        "pattern, and routine 0xb4cc formats the decoded rundll32.exe %s,%s command line and "
-        "launches it with CreateProcessW, a do…",
-    ),
-    (
-        "capability bullet 3",
-        _BULLET,
-        "Routine 0x2200 runs fixed reconnaissance commands through cmd.exe and wmic.exe, "
-        "including whoami /groups, ipconfig /all, net group Domain Admins /domain, nltest "
-        "/domain_trusts /all_trusts and an anti…",
-    ),
-    (
-        "capability bullet 4",
-        _BULLET,
-        "Routine 0x9484 resolves process-injection and memory APIs by CRC-32 hash, including "
-        "VirtualAllocEx, WriteProcessMemory, CreateRemoteThread and QueueUserAPC, after the "
-        "PEB access at 0x8690.",
-    ),
-    (
-        "capability bullet 5",
-        _BULLET,
-        "The sample hides its Windows API names and most of its text: the names resolve at "
-        "run time from CRC-32 hashes, and the strings are XOR-encoded in the data sections "
-        "with a rolling key and decoded by r…",
-    ),
-    (
-        "capability bullet 6",
-        _BULLET,
-        "In the sandbox run the sample was launched as a DLL through rundll32 with ordinal "
-        "#1 in two processes, and no C2 contact was observed in the capture.",
-    ),
-    (
-        "capability bullet 7",
-        _BULLET,
-        "The family is assessed as Latrodectus with moderate confidence, based on the "
-        "sandbox signatures and the VirusTotal labels, and the verdict is malware with high "
-        "confidence.",
-    ),
-    (
-        "capability bullet 8",
-        _BULLET,
-        "The file is an unsigned AMD64 DLL with five sections, no packer signature and no "
-        "matching local YARA rule, although it was submitted under an .exe name.",
-    ),
-    (
-        "encryption scheme, cipher",
-        _CELL,
-        "RC4 (stream cipher; identified from the PRGA code shape, moderate confidence, no "
-        "known-vector test run)",
-    ),
-    (
-        "encryption scheme, library",
-        _CELL,
-        "None: in-code routines (key setup at 0xcbe0, keystream at 0xcaac); no crypto API is "
-        "imported (crypto_api_count 0)",
-    ),
-    (
-        "channel row 1, protocol",
-        _CELL,
-        "HTTPS POST over WinINet (InternetOpenW/InternetConnectA via 0x4c70, "
-        "HttpOpenRequestA, HttpSendRequestA and InternetSetOptionA in 0x5030, "
-        "InternetCrackUrlA in 0x52c4); not observed in the sandbox run",
-    ),
-    (
-        "channel row 1, encryption",
-        _CELL,
-        "RC4-style stream cipher keyed with the 5-byte string 12345 (0xfd30): key setup "
-        "0xcbe0, keystream 0xcaac/0xc964, identified from the PRGA shape and modulo-256 "
-        "loops, with confidence moderate; request…",
-    ),
-    (
-        "channel row 1, packet layout",
-        _CELL,
-        "POST body built from the template "
-        "counter=%d&type=%d&guid=%s&os=%d&arch=%d&username=%s&group=%lu&ver=%d.%d&up=%d&"
-        "direction=%s, "
-        "with host-profile fields &computername=%s, &mac= and &domain=%s appended…",
-    ),
-    (
-        "channel row 2, protocol",
-        _CELL,
-        "HTTP via WinINet (InternetOpenUrlW in 0x8d90, user agent from 0xff40); request verb "
-        "not established in this routine",
-    ),
-    (
-        "channel row 2, packet layout",
-        _CELL,
-        "Response body is refused when it begins with <html> or <!DOCTYPE; otherwise the "
-        "body is returned in memory or written to a path-derived file through 0x7acc",
-    ),
-)
-
-
-def _whole_unanswered() -> list[str]:
-    """The records of every sentence of haiku12's value cells and capability bullets, which
-    are answered whole and which the rows below never answer: each left out, with that
-    reason (T-600)."""
-    whole = {
-        _BULLET: "a capability bullet of the summary, every sentence of which is answered",
-        _CELL: "a table cell, every sentence of which is answered",
-    }
-    return [
-        f"The agreement question leaves a sentence of {section}, {field} out of the section "
-        f"(no answer was given for it; {whole[section]}): {sentence!r}."
-        for field, section, sentence in _HAIKU12_WHOLE
-    ]
-
-
-def _unanswered(records: list[Any]) -> list[str]:
-    """The records of the sentences no row answered, of :data:`_UNANSWERED`, in order."""
-    return [v.message for v in records if v.code == DROPPED_CODE and v.message in _UNANSWERED]
-
-
-def test_haiku12_s_c1_to_c6_kept_unsourced_again_are_left_out_and_recorded() -> None:
+def test_haiku12_s_c1_to_c6_kept_unsourced_again_leave_the_report_where_the_ledger_denies() -> None:
     from malspark.reporting.section_agreement import apply_rows
 
     report, ledger = _stored("haiku12")
     passages = passages_of(report, entries=ledger)
     _p, _b, said = _haiku12_limitations()
-    names = ("C1", "C2", "C4", "C5", "C6")  # C3: an accepted residual
+    names = ("C1", "C2", "C4", "C5", "C6")
     rows = [
         _row("limitations", said[n], "keep", [], reason="no source speaks of it") for n in names
     ]
     counts, records = apply_rows({"sentences": rows}, passages)
     body = _limitations(report)
-    assert all(said[n] not in body for n in names)
-    # Beside them, the two body sentences the ledger's own lines hold that no row answers; the
-    # limitations sentence saying a redone call failed is among the five (T-600).
-    assert _unanswered(records) == [_UNANSWERED_EVASION, _UNANSWERED_PAYLOADS]
-    whole = _whole_unanswered()
-    assert sorted(v.message for v in records if v.message in whole) == sorted(whole)
-    dropped = [
-        v.message
-        for v in records
-        if v.code == DROPPED_CODE and v.message not in (*_UNANSWERED, *whole)
-    ]
-    assert counts["dropped"] == 7 + len(whole) and len(dropped) == 5
-    assert all(any(said[n][:40] in m for m in dropped) for n in names)
+    dropped = [v.message for v in records if v.code == DROPPED_CODE]
+    # An entry lists the code C1 and C2 call unread, and a later call redid C6's.
+    denied = ("C1", "C2", "C6")
+    assert all(said[n] not in body and any(said[n][:40] in m for m in dropped) for n in denied)
+    assert counts["dropped"] == len(dropped) == 3
+    assert all("the ledger says otherwise" in m for m in dropped)
+    # A source speaks of what C4 and C5 name, and none is read as stating otherwise: they
+    # stand, recorded.
+    kept = [v.message for v in records if v.code == HELD_KEPT_CODE]
+    assert all(said[n] in body and any(said[n][:40] in m for m in kept) for n in ("C4", "C5"))
 
 
 # C3 is an accepted residual: only a source that could say otherwise of a sentence
@@ -926,45 +758,6 @@ def test_haiku12_s_c2_to_c5_are_kept_on_no_generic_quote_and_no_empty_source(whi
         assert KEEP_UNQUOTED_CODE in [v.code for v in found], (which, row["sources"])
 
 
-def test_haiku12_s_c2_to_c5_kept_unsourced_on_both_answers_are_left_out_and_recorded() -> None:
-    from malspark.reporting.section_agreement import apply_rows
-
-    report, ledger = _stored("haiku12")
-    passages = passages_of(report, entries=ledger)
-    _p, _by_id, said = _haiku12_limitations()
-    rows = [
-        _row("limitations", said[which], "keep", [], reason="no source speaks of it")
-        for which in ("C2", "C4", "C5")
-    ]
-    # The retry's answer, as the first: apply_rows reads the last answer.
-    counts, records = apply_rows({"sentences": rows}, passages)
-    body = _limitations(report)
-    # Beside them, each sentence the ledger's own lines hold that no row answers (T-600).
-    assert _unanswered(records) == list(_UNANSWERED)
-    whole = _whole_unanswered()
-    assert sorted(v.message for v in records if v.message in whole) == sorted(whole)
-    assert counts["dropped"] == 6 + len(whole)
-    for which in ("C2", "C4", "C5"):
-        assert said[which] not in body, which
-    dropped = [
-        v.message
-        for v in records
-        if v.code == DROPPED_CODE and v.message not in (*_UNANSWERED, *whole)
-    ]
-    assert len(dropped) == 3
-    # C2 "read only in part" of listed code: the ledger says otherwise of it.
-    assert all(
-        "no source, because 'no source speaks of it'" in m or "the ledger says otherwise" in m
-        for m in dropped
-    )
-    assert all(KEEP_UNQUOTED_CODE in m or UNREAD_STANDING_CODE in m for m in dropped)
-    # Nothing left out silently: every sentence gone is one recorded.
-    gone = [s for s in _sentences_of(_by_id["limitations"].text) if s not in body]
-    assert all(
-        any(s[:40] in m for m in dropped) for s in gone if s in [r["sentence"] for r in rows]
-    )
-
-
 def test_a_closing_keep_on_a_quote_refused_for_its_words_stands_as_written() -> None:
     report = _report(limitations=f"{STILL_OPEN} {SCOPE}")
     gamed = _row(
@@ -974,64 +767,23 @@ def test_a_closing_keep_on_a_quote_refused_for_its_words_stands_as_written() -> 
     answer = {"sentences": _settled(report, [gamed, scope])}
     done, reporter = _ask(report, answer, answer)
     assert len(reporter.asked) == 2
-    # Its quote stands in one section 5 sentence and is refused only on the words of what
-    # the sentence denies: the composer's sentence stands as written; the source's is not
-    # moved (T-736).
+    # Its quote is refused and nothing says otherwise: the composer's sentence stands as
+    # written; the source's is not moved (T-736).
     assert _limitations(report) == f"{STILL_OPEN} {SCOPE}"
     assert not [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    (record,) = [r for r in done.tally.unresolved if r["code"] == KEPT_ON_ITS_QUOTE_CODE]
-    assert "persistence_detail, quoting 'is not established'" in record["message"]
-    assert "stood" not in record
+    records = [r["message"] for r in done.tally.unresolved if r["code"] == HELD_KEPT_CODE]
+    assert any("persistence_detail" in m and STILL_OPEN in m for m in records)
 
 
-def test_a_keep_on_its_quote_is_counted_and_logged(caplog: pytest.LogCaptureFixture) -> None:
-    report = _report(limitations=f"{STILL_OPEN} {SCOPE}")
-    gamed = _row(
-        "limitations", STILL_OPEN, "keep", ["persistence_detail"], quote="is not established"
-    )
-    scope = _row("limitations", SCOPE, "keep", [], reason="no passage speaks of an operator")
-    answer = {"sentences": _settled(report, [gamed, scope])}
-    with caplog.at_level(logging.INFO, logger="malspark"):
-        done, _reporter = _ask(report, answer, answer)
-    # Counted as one kept on its quote, never as left out (T-736).
-    assert done.summary["kept_on_quote"] == 1 and done.summary["dropped"] == 0
-    assert "0 left out, 0 qualified on the ledger, 1 kept on a quote standing in their source." in (
-        caplog.text
-    )
-
-
-def test_a_closing_keep_another_check_refuses_too_is_left_out_with_its_quote() -> None:
-    # Refused on its words and on the ledger's count of failed calls: it is not kept on its
-    # quote (T-705, T-736).
+def test_a_closing_keep_the_ledger_s_count_refuses_too_stands_and_is_recorded() -> None:
     counted = "Two tool calls failed, and what the hashing routine hashes is still not established."
     report = _report(limitations=f"{counted} {SCOPE}")
     gamed = _row("limitations", counted, "keep", ["persistence_detail"], quote="is not established")
     scope = _row("limitations", SCOPE, "keep", [], reason="no passage speaks of an operator")
     answer = {"sentences": _settled(report, [gamed, scope])}
     done, _reporter = _ask(report, answer, answer)
-    assert _limitations(report) == SCOPE
-    assert not [r for r in done.tally.unresolved if r["code"] == KEPT_ON_ITS_QUOTE_CODE]
-    (record,) = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert "persistence_detail, quoting 'is not established'" in record["message"]
+    assert _limitations(report) == f"{counted} {SCOPE}"
     assert FAILURE_COUNT_CODE in [r["code"] for r in done.tally.unresolved]
-
-
-def test_a_closing_keep_on_a_quote_no_one_sentence_holds_is_left_out_with_its_quote() -> None:
-    report = _report(limitations=f"{STILL_OPEN} {SCOPE}")
-    ta = report.technical_analysis
-    assert ta is not None and ta.persistence_detail is not None
-    # The quote stands in two sentences of the passage: neither is printed in its place.
-    ta.persistence_detail.body += " What the second routine reads is not established."
-    gamed = _row(
-        "limitations", STILL_OPEN, "keep", ["persistence_detail"], quote="is not established"
-    )
-    scope = _row("limitations", SCOPE, "keep", [], reason="no passage speaks of an operator")
-    answer = {"sentences": _settled(report, [gamed, scope])}
-    done, _reporter = _ask(report, answer, answer)
-    assert _limitations(report) == SCOPE
-    (record,) = [r for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert "persistence_detail, quoting 'is not established'" in record["message"]
-    assert STILL_OPEN in record["message"]
 
 
 def test_a_section_5_keep_a_check_refuses_stands() -> None:

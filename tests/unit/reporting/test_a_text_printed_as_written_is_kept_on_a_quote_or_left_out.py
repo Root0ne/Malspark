@@ -3,7 +3,8 @@
 A text the analyst report prints as an analyst or the judge wrote it is never rewritten: a
 rewrite would not be the writer's words. Listed, a sentence of it is kept on a quote of a
 source that passes the keep checks, or left out of the analyst report: dropped on its reason,
-or kept on no passing quote, or answered with a rewrite, which is refused and no keep. A
+or answered with a rewrite on a source, which is refused and no keep. A keep the checks refuse
+leaves it standing: no source states otherwise of it. A
 sentence left out is recorded naming its passage, under the round's own code for a sentence
 left out, and as a flagged statement the renderers read; the passage's text, and so the
 bundle, keeps it whole. A sentence no row lists stands as written, with no record (T-613).
@@ -86,7 +87,7 @@ def test_a_keep_on_a_quote_that_passes_prints_it_and_is_counted() -> None:
     _as_written(report)
 
 
-def test_a_keep_on_no_passing_quote_leaves_it_out_and_records_it() -> None:
+def test_a_keep_on_no_passing_quote_is_refused_and_leaves_it_standing() -> None:
     report = report_of()
     row = _row(
         "attack_claim.T1622",
@@ -103,21 +104,14 @@ def test_a_keep_on_no_passing_quote_leaves_it_out_and_records_it() -> None:
         'keep it naming the source you read and found agreeing, with "quote": its words that '
         'state the same thing, copied exactly, or drop it naming in "sources" the source it '
         "contradicts (a fact, a section 5 passage, a debate round or a passage marked "
-        '(verbatim, a source only)), with "reason". A keep no check passes, or a refused '
-        "drop naming such a source, leaves it out of the analyst report, which the bundle "
+        '(verbatim, a source only)), with "reason". A drop or a rewrite '
+        "naming such a source leaves it out of the analyst report, which the bundle "
         "prints whole; a drop naming no such source is recorded as asked about and left "
         "standing."
     )
-    assert "rewrite" not in asked[0].message.split(" but ", 1)[1]
-    assert counts["dropped"] == 1 and counts["kept"] == 0
-    assert [(v.code, v.subject) for v in found] == [(DROPPED_CODE, "attack_claim.T1622")]
-    assert found[0].message.startswith(
-        "The agreement question leaves a sentence of ATT&CK table, the claim sentence printed "
-        "for T1622 (attack_claim.T1622) out of the analyst report, which the bundle prints "
-        "whole (its last answer, a keep, was refused; an analyst's own words, printed as "
-        f"written: {KEEP_UNQUOTED_CODE}): "
-    )
-    assert _left(report) == [(DROPPED_CODE, "attack_claim.T1622", _CLAIM_SENTENCE)]
+    assert "rewrite it" not in asked[0].message.split(" but ", 1)[1]
+    assert counts["dropped"] == 0 and DROPPED_CODE not in [v.code for v in found]
+    assert _left(report) == []
     _as_written(report)
 
 
@@ -159,8 +153,8 @@ def test_a_rewrite_is_refused_offering_a_keep_or_a_drop_and_is_no_keep() -> None
         'never rewritten: keep it naming the source you read and found agreeing, with "quote": '
         'its words that state the same thing, copied exactly, or drop it naming in "sources" the '
         "source it contradicts (a fact, a section 5 passage, a debate round or a passage marked "
-        '(verbatim, a source only)), with "reason". A keep no check passes, or a refused '
-        "drop naming such a source, leaves it out of the analyst report, which the bundle "
+        '(verbatim, a source only)), with "reason". A drop or a rewrite '
+        "naming such a source leaves it out of the analyst report, which the bundle "
         "prints whole; a drop naming no such source is recorded as asked about and left "
         "standing."
     )
@@ -170,7 +164,7 @@ def test_a_rewrite_is_refused_offering_a_keep_or_a_drop_and_is_no_keep() -> None
     _as_written(report)
 
 
-def test_a_keep_naming_no_source_is_refused_and_leaves_it_out() -> None:
+def test_a_keep_naming_no_source_is_refused_and_leaves_it_standing() -> None:
     report = report_of()
     row = _row("statements.T1057.1", _SECOND, "keep", reason="No source speaks of it.")
     asked = _refusals(report, row)
@@ -182,8 +176,8 @@ def test_a_keep_naming_no_source_is_refused_and_leaves_it_out() -> None:
         'statements.T1057.1, or, leaving it out, name in "sources" the source it contradicts: '
         "only that leaves it out."
     )
-    assert counts["dropped"] == 1
-    assert _left(report) == [(DROPPED_CODE, "statements.T1057.1", _SECOND)]
+    assert counts["dropped"] == 0
+    assert _left(report) == []
 
 
 def test_a_sentence_no_row_lists_stands_with_no_record() -> None:
