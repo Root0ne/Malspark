@@ -31,6 +31,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.renderers import bundle
 from malspark.reporting.renderers.bundle import SUBJECTS_OPEN_TITLE, render_products
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -161,6 +162,26 @@ def test_the_open_list_moves_no_other_appendix(unnamed: bool) -> None:
     letters = [found[1] for line in after if (found := re.match(r"## Appendix (\w)\.", line))]
     assert letters == sorted(set(letters))
     assert SUBJECTS_OPEN_TITLE in after[-1]
+
+
+def test_every_list_of_the_bundle_has_a_letter_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = _with(rich_report()).model_dump(mode="json")
+    row = {"where": "5. Discovery", "statement": "It lists files.", "nature": "finding"}
+    held["statements_without_entry"] = [row]
+    held["open_points"] = [{"where": "5. Discovery", "text": "The rule was not read."}]
+    looks = {"asked_at_most": 1, "questions": [], "dropped_not_asked": 1}
+    held["run_summary"] = {
+        "budget": {"malware": {"open_looks": looks}},
+        "verdict_grounds": {"why": "the round was not run"},
+    }
+    monkeypatch.setattr(
+        bundle,
+        "moved_section",
+        lambda _left, _out, letter, _restore: f"## Appendix {letter}. Moved",
+    )
+    text = MarkdownRenderer(layout=BUNDLE).render(MalwareReport.model_validate(held))
+    assert "".join(re.findall(r"^## Appendix (\w)\.", text, re.MULTILINE)) == "ABCDEFGHIJK"
+    assert SUBJECTS_OPEN_TITLE in _headings(text)[-1]
 
 
 def test_the_composer_s_lists_stay_and_the_report_s_list_holds_both() -> None:
