@@ -11,7 +11,7 @@ that was not read, or that the code fills in, names nothing; neither does a name
 ends with, since the code may go on writing behind it. A text states commands where its first
 line is one, or where it is a batch text: a help text that shows a command creates nothing.
 
-A command may be for another host (:attr:`CodeCommand.elsewhere`): the service tool's
+A command may name the host it is for (:attr:`CodeCommand.on_named_host`): the service tool's
 ``\\\\<host>``, a remote key of ``reg``, ``/S <host>`` of the tools of Windows that take a
 system, ``/node:<host>`` and ``-ComputerName <host>``. A name of this machine is none, and a
 command with no such argument is said to name none, never to be for this host. What is said
@@ -49,10 +49,13 @@ _TAKES_A_SYSTEM = _TASK_TOOL | {
                  "eventcreate")
     for end in ("", ".exe")
 }  # fmt: skip
-# ``\\\\<host>`` alone, or before a hive; and the options that take a host, in any word.
+# ``\\\\<host>`` alone, or before a hive; and the options a host is written against, as a word of
+# the command itself: one inside a word is of another command, which this one only arranges.
 _HOST_RE = re.compile(r"\\\\([^\\/\s]+)(?:\\HK.*)?", re.IGNORECASE | re.DOTALL)
-_HOST_OPTION_RE = re.compile(
-    r"(?<!\S)(?:/node:|-computername(?:[\s:]+|$))[\"']?([^\s\"',;]*)", re.IGNORECASE
+_HOST_OPTION_RE = re.compile(r"(?:/node:|-computername:)[\"']?([^\s\"',;]*)", re.IGNORECASE)
+# The first word of a command: a program, alone or at its place, and no option or sentence.
+_PROGRAM_RE = re.compile(
+    r"(?![-/]\w*$)(?:(?:[a-z]:|%\w+%|\\)[^\0\n:]*[\\/]|\S*[\\/])?[\w.$~][\w.$~+-]*", re.IGNORECASE
 )
 _THIS_HOST = frozenset(
     {"", ".", "localhost", "127.0.0.1", "::1", "%computername%", "$env:computername"}
@@ -81,10 +84,11 @@ class CodeCommand:
     text: str = ""
 
     @cached_property
-    def elsewhere(self) -> bool:
-        """Whether an argument names another host for the command to act on."""
+    def on_named_host(self) -> bool:
+        """Whether an argument names a host for the command to act on, by no name that is always
+        this machine's. Which host it is is not known where the code fills it in."""
         words = [word.strip().strip('"') for word in self.words]
-        hosts = [found[1] for word in words for found in _HOST_OPTION_RE.finditer(word)]
+        hosts = [found[1] for found in map(_HOST_OPTION_RE.match, words) if found is not None]
         for word, behind in zip(words, (*words, "")[1:], strict=True):
             option = word.lower()
             if option in ("-computername", "/node:") or (
@@ -95,6 +99,9 @@ class CodeCommand:
         first = _HOST_RE.fullmatch(words[0]) if words else None
         if self.program in _SERVICE_TOOL and first is not None:
             hosts.append(first[1])
+        elif self.program in _SERVICE_TOOL and words[:1] == [_GAP] and len(words) > 1:
+            # Nothing but a host stands before what the service tool is to do.
+            hosts.extend(words[:1] if words[1].lower() in _VERBS["sc"] else ())
         elif self.program in ("reg", "reg.exe") and len(words) > 1:
             hosts.extend(found[1] for found in [_HOST_RE.fullmatch(words[1])] if found)
         return any(host.lower() not in _THIS_HOST for host in hosts)
@@ -131,8 +138,8 @@ class OwnCommands:
     tasks: frozenset[str] = frozenset()
     services: frozenset[str] = frozenset()
     writes: tuple[tuple[str, str, str], ...] = ()
-    # The tasks and the services every such command creates on another host, as (kind, name).
-    elsewhere: frozenset[tuple[str, str]] = frozenset()
+    # The tasks and the services every such command creates on a host it names, as (kind, name).
+    on_named_host: frozenset[tuple[str, str]] = frozenset()
 
 
 def task_name(name: str) -> str:
@@ -185,13 +192,13 @@ def own_commands(entries: Iterable[Any]) -> OwnCommands:
             writes[command.writes] = None
             continue
         key = (kind, task_name(name))
-        made[key] = made.get(key, True) and command.elsewhere
+        made[key] = made.get(key, True) and command.on_named_host
     return OwnCommands(
         entry,
         frozenset(name for kind, name in made if kind == "task"),
         frozenset(name for kind, name in made if kind == "service"),
         tuple(writes),
-        frozenset(key for key, elsewhere in made.items() if elsewhere),
+        frozenset(key for key, on_named_host in made.items() if on_named_host),
     )
 
 
@@ -219,21 +226,23 @@ def _ends_with(text: str, names: Iterable[str]) -> bool:
 
 def _word(item: Any) -> str:
     """An item of a list as a word: a text the file holds for good; of a call's result the
-    texts it was given around a gap, since what the call makes of them is not said; else a gap."""
+    texts it was given with a gap between them, since what the call makes of them is not said;
+    else a gap."""
     from malspark.analysis.program_map import FileText, MadeFrom
 
     if isinstance(item, MadeFrom):
         parts = [_word(one) for one in item.given]
         if item.left_out or not any(_GAP in part for part in parts):
             parts.append(_GAP)
-        return "".join(parts)
+        return _GAP.join(parts)
     return item if isinstance(item, str) and not isinstance(item, FileText) else _GAP
 
 
 def _of_a_list(words: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
     """The commands a call's words run: the program's own, or those of the line a shell is
-    handed. Several words behind a shell, one with a quote of its own, are not told apart."""
-    if not words:
+    handed; none where the first word is no program's name. Several words behind a shell, one
+    with a quote of its own, are not told apart."""
+    if not words or _PROGRAM_RE.fullmatch(words[0].strip().strip('"')) is None:
         return
     program = re.split(r"[\\/]", words[0].strip().strip('"'))[-1].lower()
     rest = list(words[1:])
@@ -249,7 +258,8 @@ def _of_a_list(words: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
         if any('"' in word for word in rest):
             return
         rest = [f'"{word}"' if re.search(r"\s", word) else word for word in rest]
-    yield from _CommandLine(" ".join([program, *rest])).commands()
+    line = _CommandLine(" ".join([program, *rest]))
+    yield from (found for found in line.commands() if _GAP not in found[0])
 
 
 def _is_stated(name: str) -> bool:

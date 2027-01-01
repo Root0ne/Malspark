@@ -2,12 +2,12 @@
 
 ``own_commands`` reads the commands the program's own functions hand to a call. An analyst who
 is shown only the texts of such a function calls a creation "a string-level lead"; a writer who
-meets a value of a command built for another host tells it as seen in a run. This module
+meets a value of a command that no run ran tells it as seen in one. This module
 says the same reading to each of them:
 
 * :func:`pack_line` — a line of the pack, so to the analysts, the judge and the writers: what
-  the code creates by whole commands, whether the command names another host, and which of
-  the names and values no command line of a run holds;
+  the code creates by whole commands that name a host or that no run shows, and which of the
+  values no command line of a run holds;
 * :func:`claimed_commands` — beside a technique the judge is asked about, the commands its
   claims speak of;
 * :func:`command_facts` — for the question whether the report's passages agree, one fact for
@@ -18,24 +18,26 @@ them, and only where every detonation with a process list has one the ledger hol
 value is one a named parameter takes (``-ExclusionPath C:\\Store``): a path from its drive, a
 share or a URL. It counts as run where one command line holds the parameter and the value,
 in whatever order, so that a doubt is never said as an absence. Left out, and not said: a value
-behind a switch of one or two letters, one written in part, and a command whose program was not
-read. Linear in the commands and, for each name and value, in the runs' distinct lines.
+behind a switch of one or two letters, one written in part, a registry key without a named
+value, and a command whose program was not read. A text a function prints is no command; one
+listed behind the name of the call that prints it reads as the words of a program, and is taken
+for one. Linear in the commands and, for each name and value, in the runs' distinct lines.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from malspark.analysis.launch_in_code import _PLACE
-from malspark.reporting.absence_answers import carries_negation
+from malspark.reporting.absence_answers import carries_negation, rules_out_the_rest
 from malspark.reporting.own_commands import _GAP, REGISTRY, CodeCommand, commands_held, task_name
 from malspark.schemas.evidence import entry_ids_in
 
 __all__ = [
-    "ELSEWHERE",
+    "ON_NAMED_HOST",
     "CommandFact",
     "OwnCommandWords",
     "claimed_commands",
@@ -43,7 +45,8 @@ __all__ = [
     "pack_line",
 ]
 
-ELSEWHERE = "on another host, which the command names"
+# Which host it is the code may fill in, so nothing more is said of it.
+ON_NAMED_HOST = "on a host the command names"
 # How many names, and how many values, a line lists; how many commands stand beside a
 # technique, and how much of one is written.
 NAMES_SHOWN = 12
@@ -53,42 +56,30 @@ BESIDE_A_TECHNIQUE = 3
 COMMAND_CHARS = 160
 COMMAND_IN_A_FACT = 90
 
-# A parameter with a name of its own and the value behind it, inside a script's text.
+# A parameter with a name of its own and the value behind it, inside a script's text. No
+# letter of a value is given back: one that goes on into what was not read is none.
 _PARAMETER = r"(?<![\w-])(-[a-z]{5,40})"
 _TAKES_RE = re.compile(
-    _PARAMETER + r"(?:\s{1,8}|[:=])(?:'([^'\0]*)'|\"([^\"\0]*)\"|([^\s'\"\0;,|&)}]+)(?!\0))",
+    _PARAMETER + r"(?:\s{1,8}|[:=])(?:'([^'\0]*)'|\"([^\"\0]*)\"|([^\s'\"\0;,|&)}]++)(?!\0))",
     re.IGNORECASE,
 )
 _ENDS_ON_PARAMETER_RE = re.compile(_PARAMETER + r"$", re.IGNORECASE)
+# Between two places of one word that lists several.
+_NEXT_PLACE_RE = re.compile(r"['\"]?\s*,\s*['\"]?(?=[a-z]:\\|\\\\)", re.IGNORECASE)
 _BEFORE = r"(?<![^\s\"'`=:(\[{,;|<>])"
-_AFTER = r"(?![^\s\"'`)\]},;|<>])"
+_AFTER = r"(?=[.:!?]*(?:[\s\"'`)\]},;|<>]|$))"
+# Where a sentence goes on to say another thing, and the words that tell one of a run.
+_PART_RE = re.compile(r";|,\s+and\s|,?\s(?:but|while|whereas|although|though)\s")
+_OF_A_RUN_RE = re.compile(
+    r"\b(?:observed|seen|recorded|shown|detonat\w*|sandbox\w*|"
+    r"(?:an?|any|both|either|no|the) runs?)\b"
+)
 
 
 @dataclass(frozen=True)
 class CommandFact:
-    """One name or value of the code's commands that no command line of a run holds, or that
-    the code creates on another host alone: as the agreement question states it."""
-
-    value: str
-    parameter: str
-    text: str
-    qualifier: str
-    cites: tuple[str, ...]
-
-    def named_in(self, sentence: str) -> bool:
-        """Whether ``sentence`` writes the value, with a word of the parameter that takes it,
-        and does not tell it of the code: it denies something, or does not cite the index."""
-        if self.cites[0] in entry_ids_in(sentence) and not carries_negation(sentence):
-            return False
-        if not _written(self.value.lower()).search(sentence.lower()):
-            return False
-        said = sentence.lower()
-        return not self.parameter or any(stem in said for stem in _stems(self.parameter))
-
-
-@dataclass(frozen=True)
-class _Held:
-    """A name created or a value handed over, with the commands that hold it."""
+    """A name the code's commands create, or a value a parameter of theirs takes, with the
+    commands that hold it; ``text`` and ``cites`` as the agreement question states it."""
 
     kind: str
     value: str
@@ -96,10 +87,33 @@ class _Held:
     parameter: str = ""
     # Whether a run's command line holds it; ``None`` where that is not known.
     ran: bool | None = None
+    text: str = ""
+    cites: tuple[str, ...] = ()
 
     @property
-    def elsewhere(self) -> bool:
-        return all(command.elsewhere for command in self.commands)
+    def on_named_host(self) -> bool:
+        return all(command.on_named_host for command in self.commands)
+
+    def named_in(self, sentence: str) -> bool:
+        """Whether ``sentence`` writes the value, with a word of the parameter that takes it,
+        and does not already tell it as the code's alone."""
+        said, times = _written(self.value.lower()).subn(_GAP, sentence.lower())
+        if not times or (self.parameter and not any(s in said for s in _stems(self.parameter))):
+            return False
+        return not _told_of_the_code(said, self.cites[0] in entry_ids_in(sentence))
+
+
+def _told_of_the_code(said: str, cited: bool) -> bool:
+    """Whether a sentence tells the value, a gap in it, of the code: it cites the index or
+    says so, tells it of no run, and denies nothing but that a run showed it."""
+    for part in _PART_RE.split(said):
+        of_a_run = _OF_A_RUN_RE.search(part) is not None
+        if carries_negation(part) and (_GAP in part or not of_a_run):
+            return False
+        of_code = cited or (re.search(r"\bcode\b", part) and not rules_out_the_rest(part))
+        if _GAP in part and (of_a_run or not of_code):
+            return False
+    return True
 
 
 def _written(value: str) -> re.Pattern[str]:
@@ -119,48 +133,39 @@ class OwnCommandWords:
     """The names and values of the code's commands, each asked of the runs' command lines."""
 
     def __init__(self, entries: Iterable[Any]) -> None:
+        from malspark.analysis.program_map import program_map
+
         held = list(entries)
         self.entry, self.commands = commands_held(held)
-        self._lists, lines = _runs_lines(held) if self.commands else ((), ())
-        self.lists = self._lists
-        self._lines = lines
-        self._names = _names_of(held)
-        names: dict[tuple[str, str], list[CodeCommand]] = {}
-        values: dict[tuple[str, str], list[CodeCommand]] = {}
-        spelled: dict[tuple[str, str], tuple[str, str]] = {}
+        self.lists, self._lines = _runs_lines(held) if self.commands else ((), ())
+        self.functions = dict(program_map(held).names) if self.commands else {}
+        found: dict[tuple[str, str, str], list[CodeCommand]] = {}
+        spelled: dict[tuple[str, str, str], tuple[str, str]] = {}
         for command in self.commands:
-            if command.creates is not None:
-                kind, name = command.creates
-                if kind == REGISTRY and command.writes is not None:
-                    name = command.writes[1] or name
-                key = (kind, task_name(name))
-                spelled.setdefault(key, (kind, name.strip("\\")))
-                names.setdefault(key, []).append(command)
-            for parameter, value in dict.fromkeys(_values(command)):
-                key = (parameter.lower(), value.lower().rstrip("\\"))
-                spelled.setdefault(key, (parameter, value))
-                values.setdefault(key, []).append(command)
-        self.names = [
-            _Held(*spelled[key], tuple(of), ran=self._ran(spelled[key][1]))
-            for key, of in names.items()
+            for kind, value, parameter in dict.fromkeys(_held_by(command)):
+                key = (kind, task_name(value), parameter.lower())
+                spelled.setdefault(key, (value, parameter))
+                found.setdefault(key, []).append(command)
+        held_all = [
+            CommandFact(key[0], value, tuple(found[key]), parameter, self._ran(value, parameter))
+            for key, (value, parameter) in spelled.items()
         ]
-        self.values = [
-            _Held("value", spelled[key][1], tuple(of), spelled[key][0], self._ran(*key[::-1]))
-            for key, of in values.items()
-        ]
+        self.names = [one for one in held_all if not one.parameter]
+        self.values = [one for one in held_all if one.parameter]
 
-    def _ran(self, value: str, parameter: str = "") -> bool | None:
-        if not self._lists:
+    def _ran(self, value: str, parameter: str) -> bool | None:
+        if not self.lists:
             return None
-        whole, bare = _written(value.lower()), value.lower().rstrip("\\")
-        return any(
-            bare in line and parameter in line and whole.search(line) for line in self._lines
-        )
+        whole, bare, option = _written(value.lower()), value.lower().rstrip("\\"), parameter.lower()
+        return any(bare in line and option in line and whole.search(line) for line in self._lines)
 
     def at(self, commands: Sequence[CodeCommand]) -> str:
-        """Where commands stand: the calls, or the function whose text holds one."""
+        """Where commands stand: the calls they are handed to, or the function a text of which
+        holds one."""
         places = list(
-            dict.fromkeys(hex(c.call if c.call is not None else c.function) for c in commands)
+            dict.fromkeys(
+                f"a text of {c.function:#x}" if c.call is None else f"{c.call:#x}" for c in commands
+            )
         )
         more = len(places) - CALLS_SHOWN
         return ", ".join(places[:CALLS_SHOWN]) + (f" and {more} more" if more > 0 else "")
@@ -170,60 +175,61 @@ class OwnCommandWords:
         from malspark.analysis.launch_in_code import _functions_named
 
         found = dict.fromkeys(command.function for command in commands)
-        return _functions_named((at, self._names.get(at, "")) for at in found)
-
-    def in_no_run(self) -> str:
-        return f"no command line of the runs' process lists ({', '.join(self.lists)})"
+        return _functions_named((at, self.functions.get(at, "")) for at in found)
 
 
-def _names_of(entries: list[Any]) -> dict[int, str]:
-    from malspark.analysis.program_map import program_map
-
-    return dict(program_map(entries).names)
-
-
-def _values(command: CodeCommand) -> Iterator[tuple[str, str]]:
-    """The places the named parameters of ``command`` take, each with its parameter."""
+def _held_by(command: CodeCommand) -> Iterator[tuple[str, str, str]]:
+    """What ``command`` creates, by kind and name, and the places its named parameters take,
+    each with its parameter. A key alone, or its default value, has no name to ask a run for."""
+    if command.creates is not None:
+        kind, name = command.creates
+        if kind == REGISTRY:
+            name = command.writes[1] if command.writes is not None else ""
+        if name:
+            yield kind, name.strip("\\"), ""
     for word, behind in zip(command.words, (*command.words, "")[1:], strict=True):
         found = [(m[1], m[2] or m[3] or m[4] or "") for m in _TAKES_RE.finditer(word)]
         last = _ENDS_ON_PARAMETER_RE.search(word)
         if last is not None:
-            found.append((last[1], behind))
+            found.extend((last[1], one) for one in _NEXT_PLACE_RE.split(behind))
         for parameter, value in found:
             text = value.strip().strip("\"'")
             if _GAP not in text and "\n" not in text and _PLACE.fullmatch(text):
-                yield parameter, text
+                yield "value", text, parameter
 
 
 def _runs_lines(entries: Iterable[Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The entries that hold a run's whole process list and the distinct command lines of them
     all, lower case; nothing where a detonation has only a part of one.
 
-    A list is whole where its answer states how many rows there are and holds as many
-    (``total``), and was not cut."""
-    from malspark.reporting.recorded_events import _with_decoded
+    A list is whole where its answer holds as many rows as the most any answer of the detonation
+    states (``total``), was not cut, and names nothing it read in part."""
+    from malspark.reporting.recorded_events import _ENCODED_RE, _with_decoded
     from malspark.reporting.stated_host_values import recorded_command_lines
     from malspark.schemas.evidence import read_text
 
     lines: dict[str, None] = {}
-    whole: dict[str, str] = {}
-    seen: set[str] = set()
+    whole: dict[str, tuple[int, str]] = {}
+    stated: dict[str, int] = {}
     for entry in entries:
         text = read_text(entry) if getattr(entry, "ok", True) else ""
-        if "pid" not in text.lower():
-            continue
-        recorded = recorded_command_lines(text)
+        recorded = recorded_command_lines(text) if "pid" in text.lower() else ()
         if not recorded:
             continue
         data = getattr(entry, "structured", None)
         data = data if isinstance(data, dict) else {}
-        run = str(data.get("detonation") or "")
-        seen.add(run)
+        run, total = str(data.get("detonation") or ""), data.get("total")
         rows = max((len(held) for held in data.values() if isinstance(held, list)), default=0)
-        if data.get("total") == rows and not getattr(entry, "truncated", False):
-            whole.setdefault(run, str(getattr(entry, "id", "") or ""))
-        lines.update(dict.fromkeys(_with_decoded(row.line) for row in recorded))
-    return (tuple(whole.values()), tuple(lines)) if seen and seen == set(whole) else ((), ())
+        stated[run] = max(stated.get(run, 0), total if isinstance(total, int) else 0)
+        if total == rows and not (getattr(entry, "truncated", False) or data.get("read_in_part")):
+            whole[run] = max(whole.get(run, (0, "")), (rows, str(getattr(entry, "id", "") or "")))
+        lines.update(dict.fromkeys(row.line for row in recorded))
+        # A script handed over encoded is read as it was written: its letters' case counts.
+        encoded = _ENCODED_RE.finditer(text.replace('\\"', '"'))
+        lines.update(dict.fromkeys(_with_decoded(found[0]).lower() for found in encoded))
+    if {run: rows for run, (rows, _entry) in whole.items()} != stated:
+        return (), ()
+    return tuple(entry for _rows, entry in whole.values()), tuple(lines)
 
 
 def _safe(text: str) -> str:
@@ -234,14 +240,16 @@ def _safe(text: str) -> str:
 
 
 def command_text(command: CodeCommand, room: int = COMMAND_CHARS) -> str:
-    """A command as its words were handed over, cut at ``room`` characters."""
+    """A command as its words were handed over, cut at ``room`` characters; of a word a call
+    made, the text before what was not read: how the call joins the rest is not said."""
     from malspark.utils.marked_cut import marked_cut
 
-    return marked_cut(_safe(" ".join([command.program, *command.words])), room)
+    words = ("".join(word.partition(_GAP)[:2]) for word in command.words)
+    return marked_cut(_safe(" ".join([command.program, *words])), room)
 
 
-def _listed(held: Sequence[_Held], words: OwnCommandWords) -> str:
-    """Names with the calls that create them, by kind."""
+def _listed(held: Sequence[CommandFact], words: OwnCommandWords) -> str:
+    """Names with where the commands that create them stand, by kind."""
     shown = held[:NAMES_SHOWN]
     parts = []
     for kind in dict.fromkeys(one.kind for one in shown):
@@ -253,92 +261,95 @@ def _listed(held: Sequence[_Held], words: OwnCommandWords) -> str:
 
 
 def pack_line(entries: Iterable[Any]) -> str:
-    """The pack's line on the program's own whole commands; ``""`` where it holds none that
-    creates a task, a service or a registry value, and no value no run holds."""
+    """The pack's line on the program's own whole commands: what they create on a host they
+    name, or that no run shows, and the values no run holds; ``""`` where there is neither."""
     words = OwnCommandWords(entries)
-    there = [one for one in words.names if one.elsewhere]
-    here = [one for one in words.names if not one.elsewhere]
-    absent = [one for one in words.values if one.ran is False]
-    parts = []
-    if there:
-        of = [command for one in there for command in one.commands]
-        parts.append(f"{ELSEWHERE}: {_listed(there, words)}, in {words.function(of)}")
-    if here:
-        parts.append(f"with no other host named: {_listed(here, words)}")
+    there = [one for one in words.names if one.on_named_host]
+    here = [one for one in words.names if not one.on_named_host and not one.ran]
+    absent = [_value_said(one, words) for one in words.values if one.ran is False]
+    parts = [f"{ON_NAMED_HOST}: {_listed(there, words)}"] if there else []
+    parts += [f"with no other host named: {_listed(here, words)}"] if here else []
     said = []
     if parts:
+        of = words.function([command for one in (*there, *here) for command in one.commands])
         said.append(
-            "whole commands the program's own code hands to a call (read at the call's address, "
-            "not strings alone) create, " + "; ".join(parts)
+            f"The program's own code holds whole commands, in {of} (an address is the call one "
+            f"is handed to), that create, {'; '.join(parts)}"
         )
-    unrun = [_safe(one.value) for one in words.names if one.ran is False]
+    no_line = f"No command line of the runs' process lists ({', '.join(words.lists)})"
+    unrun = [_safe(one.value) for one in (*there, *here) if one.ran is False]
     if unrun:
-        more = f" and {len(unrun) - NAMES_SHOWN} more" if len(unrun) > NAMES_SHOWN else ""
-        said.append(f"{words.in_no_run()} names {', '.join(unrun[:NAMES_SHOWN])}{more}")
-    said.extend(_value_said(one, words) for one in absent[:VALUES_SHOWN])
-    if len(absent) > VALUES_SHOWN:
-        said.append(f"so do {len(absent) - VALUES_SHOWN} more such values")
-    return f"[{words.entry}] {'. '.join(_opened(part) for part in said)}." if said else ""
+        every = len(unrun) == len(there) + len(here)
+        names = "any of them" if every else ", ".join(unrun[:NAMES_SHOWN])
+        said.append(f"{no_line} names {names}")
+    if absent:
+        more = len(absent) - VALUES_SHOWN
+        listed = "; ".join(absent[:VALUES_SHOWN]) + (f"; {more} more" if more > 0 else "")
+        said.append(f"{no_line} holds these of the code's commands: {listed}")
+    return f"[{words.entry}] {'. '.join(said)}." if said else ""
 
 
-def _opened(text: str) -> str:
-    return text[:1].upper() + text[1:]
-
-
-def _value_said(one: _Held, words: OwnCommandWords) -> str:
-    """That a value stands in the code's commands and in none a run recorded."""
-    where = f", to run {ELSEWHERE}" if one.elsewhere else ""
-    return (
-        f"`{one.parameter} {_safe(one.value)}` stands in commands of the program's own code"
-        f"{where} (call at {words.at(one.commands)}), and {words.in_no_run()} holds it"
-    )
+def _value_said(one: CommandFact, words: OwnCommandWords) -> str:
+    """A value with its parameter, and where the commands that hold it stand."""
+    where = f", to run {ON_NAMED_HOST}" if one.on_named_host else ""
+    return f"`{one.parameter} {_safe(one.value)}`{where} (at {words.at(one.commands)})"
 
 
 def claimed_commands(words: OwnCommandWords, claims: Sequence[str]) -> list[str]:
     """The commands the ``claims`` of a technique speak of, as the question on it shows them.
 
-    One is spoken of where a claim writes its program and the function it stands in, or the
-    name it creates; those that share the most words with the claims come first.
+    One is spoken of where a claim writes the name it creates, or the function or the call it
+    stands at with its program and one more of its words; those a claim shares the most words
+    with come first.
     """
-    said = {word.lower() for claim in claims for word in re.findall(r"[\w$.-]+", claim)}
+    read = [
+        (claim, {word.strip(".").removesuffix(".exe") for word in re.findall(r"[\w$.-]+", claim)})
+        for claim in map(str.lower, claims)
+    ]
     ranked = []
     for order, command in enumerate(words.commands):
-        made = task_name(command.creates[1]) if command.creates is not None else ""
-        name = words._names.get(command.function, "").lower()
-        at = f"{command.function:x}"
-        cited = name in said or any(word.endswith(at) for word in said)
-        if not (made in said or (cited and command.program in said)):
-            continue
-        shared = {w for w in re.findall(r"[\w$.-]{2,}", " ".join(command.words).lower())} & said
-        ranked.append((-len(shared), order, command))
+        made = _written(task_name(command.creates[1])) if command.creates is not None else None
+        name = words.functions.get(command.function, "").lower()
+        at = tuple(f"{one:x}" for one in (command.function, command.call) if one is not None)
+        own = set(re.findall(r"[\w$.-]{2,}", " ".join(command.words).lower()))
+        shared = [
+            len(own & said)
+            for claim, said in read
+            if (made is not None and made.search(claim))
+            or (
+                ((name and name in said) or any(word.endswith(at) for word in said))
+                and command.program.removesuffix(".exe") in said
+                and own & said
+            )
+        ]
+        if shared:
+            ranked.append((-max(shared), order, command))
     return [
-        f"[{words.entry}] `{command_text(command)}`, handed to the call at "
-        f"{words.at([command])} in {words.function([command])}"
-        + (f", {ELSEWHERE}" if command.elsewhere else "")
+        f"[{words.entry}] `{command_text(command)}` (at {words.at([command])}), in "
+        f"{words.function([command])}" + (f", {ON_NAMED_HOST}" if command.on_named_host else "")
         for _shared, _order, command in sorted(ranked)[:BESIDE_A_TECHNIQUE]
     ]
 
 
 def command_facts(entries: Iterable[Any]) -> list[CommandFact]:
-    """A :class:`CommandFact` for each name the code creates on another host alone or that no
-    run's command line holds, and for each value none holds."""
+    """Each name the code creates on a named host alone or that no run's command line holds,
+    and each value none holds, with what the agreement question says of it."""
     words = OwnCommandWords(entries)
     out = []
-    for one in words.names:
-        if one.ran is not False and not one.elsewhere:
+    for one in (*words.names, *words.values):
+        if one.ran is not False and (one.parameter or not one.on_named_host):
             continue
-        host = f" {ELSEWHERE}" if one.elsewhere else ""
-        text = (
-            f"the program's own code holds the command "
-            f"`{command_text(one.commands[0], COMMAND_IN_A_FACT)}` (call at "
-            f"{words.at(one.commands)}), which creates the {one.kind} {_safe(one.value)}{host}"
-        )
-        unrun = f"; {words.in_no_run()} names it" if one.ran is False else ""
-        out.append(_fact(one, text + unrun, words))
-    out += [_fact(one, _value_said(one, words), words) for one in words.values if one.ran is False]
+        no_line = "no command line of the runs' process lists"
+        if one.parameter:
+            text = f"the program's own code holds {_value_said(one, words)}, and {no_line} holds it"
+        else:
+            text = (
+                "the program's own code holds the command "
+                f"`{command_text(one.commands[0], COMMAND_IN_A_FACT)}` (at "
+                f"{words.at(one.commands)}), which creates the {one.kind} {_safe(one.value)}"
+                + (f" {ON_NAMED_HOST}" if one.on_named_host else "")
+                + (f"; {no_line} names it" if one.ran is False else "")
+            )
+        cites = (words.entry, *(words.lists if one.ran is False else ()))
+        out.append(replace(one, text=text, cites=cites))
     return out
-
-
-def _fact(one: _Held, text: str, words: OwnCommandWords) -> CommandFact:
-    cites = (words.entry, *(words.lists if one.ran is False else ()))
-    return CommandFact(one.value, one.parameter, text, text, cites)

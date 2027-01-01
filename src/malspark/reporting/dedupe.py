@@ -197,10 +197,13 @@ def canonical_path(value: Any, *, strip: bool = True) -> str:
 
 
 # The key a signed-in user's own hive has under ``HKEY_USERS``: the account's
-# identifier, and beside it the same with ``_Classes``, which is that user's
-# ``Software\Classes``. The system's own accounts (``S-1-5-18``) and
-# ``.DEFAULT`` are nobody's ``HKEY_CURRENT_USER`` and stay as written.
-_USER_HIVE_RE = re.compile(r"[\\/]+S-1-5-21(?:-\d+)+(?P<classes>_Classes)?(?=[\\/]|$)", re.I)
+# identifier (``S-1-5-21-...``, or ``S-1-12-1-...`` of a cloud account), and
+# beside it the same with ``_Classes``, which is that user's ``Software\Classes``.
+# The system's own accounts (``S-1-5-18``) and ``.DEFAULT`` are nobody's
+# ``HKEY_CURRENT_USER`` and stay as written.
+_USER_HIVE_RE = re.compile(
+    r"[\\/]+S-1-(?:5-21|12-1)(?:-\d+)+(?P<classes>_Classes)?(?=[\\/]|$)", re.I
+)
 
 
 def _hive_and_rest(text: str) -> tuple[str, str] | None:
@@ -221,7 +224,7 @@ def full_hive(key: Any) -> str:
 
     ``HKCU\\...``, ``HKEY_CURRENT_USER\\...`` and the kernel's ``\\REGISTRY\\USER\\...``
     are spellings of a hive's name, and the hive of a signed-in user
-    (``HKEY_USERS\\S-1-5-21-...``) is that user's ``HKEY_CURRENT_USER``; a key
+    (``HKEY_USERS\\S-1-5-21-...``, ``S-1-12-1-...``) is that user's ``HKEY_CURRENT_USER``; a key
     that opens with none passes through.
     """
     text = str(key or "")

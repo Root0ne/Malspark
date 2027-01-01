@@ -233,7 +233,8 @@ class TestAValueNamedWithoutItsKey:
         for report in (alone, beside):
             assert GUEST not in json.dumps(build_misp_attributes(report, owner="x"))
         cloud = _marked(f"HKU\\S-1-12-1-1-2-3-4\\{RUN}\\{VALUE}")
-        assert self._one(_report(STATED, entry=NAMED, **_wrote(marks=(cloud,)))) == VALUE
+        clouded = _report(STATED, entry=NAMED, **_wrote(marks=(cloud,)))
+        assert self._one(clouded) == f"HKEY_CURRENT_USER\\{RUN}\\{VALUE}"
 
     def test_an_entry_s_folded_text_leaves_the_name_as_stated(self) -> None:
         line = f"reg add HKLM\\{RUN} /v {VALUE} /d x"
@@ -272,7 +273,7 @@ class TestACreationInTheOwnCode:
         answer = _said(report)[value]
         assert answer.startswith(f"yes: stated by the analysis ({kind}), found whole in ev_0007; ")
         # The service's command names the host it is for.
-        host = " on another host, which the command names" if kind == "service" else ""
+        host = " on a host the command names" if kind == "service" else ""
         assert (
             f"the program's own code holds the whole command that creates it{host} (ev_0007), "
             "and no run showed it"

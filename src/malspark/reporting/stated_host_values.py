@@ -84,7 +84,7 @@ from malspark.reporting.dedupe import (
     registry_record,
     selected_control_set,
 )
-from malspark.reporting.own_command_words import ELSEWHERE
+from malspark.reporting.own_command_words import ON_NAMED_HOST
 from malspark.reporting.own_commands import OwnCommands, own_commands, task_name
 from malspark.reporting.own_texts import OwnRows, own_rows
 
@@ -994,7 +994,7 @@ class StatedHostValue:
     # whether no record of a run names it.
     created_in: tuple[str, ...] = ()
     in_no_run: bool = False
-    created_elsewhere: bool = False
+    created_on_named_host: bool = False
 
     @property
     def holders(self) -> tuple[str, ...]:
@@ -1061,7 +1061,7 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         read_in_part=bool(unread) and indicators_read_in_part(report),
         created_in=tuple(str(ref) for ref in getattr(item, "created_in", None) or ()),
         in_no_run=bool(getattr(item, "in_no_run", None)),
-        created_elsewhere=bool(getattr(item, "created_elsewhere", None)),
+        created_on_named_host=bool(getattr(item, "created_on_named_host", None)),
     )
 
 
@@ -1236,7 +1236,7 @@ def stated_reason(stated: StatedHostValue) -> str:
     shown = stated.use == CREATES_OR_WRITES
     said = f"stated by the analysis ({word}{f', {stated.use}' if shown else ''}), {found}"
     if stated.created_in and (stated.in_no_run or not shown):
-        said += f"; {CREATED_IN_CODE}{f' {ELSEWHERE}' if stated.created_elsewhere else ''}"
+        said += f"; {CREATED_IN_CODE}{f' {ON_NAMED_HOST}' if stated.created_on_named_host else ''}"
         said += f" ({', '.join(stated.created_in)})"
         said += f", and {NO_RUN_SHOWED_IT}" if stated.in_no_run else ""
     if kind is not None and indicator_pattern(kind.table_kind, stated.value) is None:
@@ -1278,7 +1278,7 @@ def created_in_code_alone(answer: Any) -> str:
 
     said = str(answer or "")
     alone = CREATED_IN_CODE in said and NO_RUN_SHOWED_IT in said
-    code = f"{CREATED_IN_CODE} {ELSEWHERE}"
+    code = f"{CREATED_IN_CODE} {ON_NAMED_HOST}"
     code = code if code in said else CREATED_IN_CODE
     return f"{code}, and {NO_RUN_SHOWED_IT}" if publishes(said) and alone else ""
 
@@ -2796,8 +2796,8 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
     is held by the function index that lists it (:class:`_OwnFunctionRows`).
 
     And ``created_in``, for a value held: the entry of the program's own code that holds
-    the whole command creating it, with ``created_elsewhere`` where every such command is for
-    another host and ``in_no_run`` where no record of a run names it.
+    the whole command creating it, with ``created_on_named_host`` where every such command names
+    the host it is for and ``in_no_run`` where no record of a run names it.
     """
     from malspark.reporting.renderers.stix_renderer import one_reading
 
@@ -2852,7 +2852,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
         # What the same scan found where nothing holds it whole: the refusal's words.
         item.unheld_as = (scan.unheld_as or None) if scan is not None else None
         item.recorded_as = None
-        item.held_inside = item.created_in = item.in_no_run = item.created_elsewhere = None
+        item.held_inside = item.created_in = item.in_no_run = item.created_on_named_host = None
         if scan is None:
             continue
         kind = typed_kind(getattr(item, "kind", ""))
@@ -2930,8 +2930,8 @@ class _Creations:
             return
         item.created_in = [self._own.entry]
         named = {"scheduled_task": "task"}.get(kind.table_kind, kind.table_kind)
-        if (named, task_name(value)) in self._own.elsewhere:
-            item.created_elsewhere = True
+        if (named, task_name(value)) in self._own.on_named_host:
+            item.created_on_named_host = True
         # A run may write a key's hive in another spelling than the code does.
         looked_for = hiveless_key(value, value_suffix=False) if kind.shape == "key" else value
         if self._report is not None and not self._events.names(kind.table_kind, looked_for):

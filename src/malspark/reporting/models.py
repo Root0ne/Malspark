@@ -1917,7 +1917,7 @@ class HostIdentifier(BaseModel):
     )
     # Code's too: the entry of the program's own code that holds the whole command
     # creating the value (``reporting.own_commands``), whether no record of a run names
-    # it, and whether every such command creates it on another host. ``None``, and left
+    # it, and whether every such command creates it on a host it names. ``None``, and left
     # out of the dump, anywhere else.
     created_in: SkipJsonSchema[list[str] | None] = Field(
         default=None, exclude_if=lambda value: value is None
@@ -1925,7 +1925,7 @@ class HostIdentifier(BaseModel):
     in_no_run: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    created_elsewhere: SkipJsonSchema[bool | None] = Field(
+    created_on_named_host: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
