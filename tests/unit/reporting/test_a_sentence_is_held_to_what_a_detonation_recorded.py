@@ -446,11 +446,17 @@ class TestTheAgreementQuestion:
             assert counted == f"{COUNTED} The record says: {FACT} [ev_0011]."
             assert "The record says" not in other
 
-    def test_a_keep_of_a_model_that_saw_the_fact_stands(self) -> None:
-        for sentence in (DENIED, COUNTED):
-            for sources in ([], ["record.1"]):
-                kept = _answer(sentence, "keep", sources=sources)
-                assert _first(kept, sentence=sentence) == sentence
+    def test_a_kept_denial_stands_and_the_fact_follows_a_kept_number(self) -> None:
+        for sources in ([], ["record.1"]):
+            kept = _answer(DENIED, "keep", sources=sources)
+            assert _first(kept) == DENIED
+            kept = _answer(COUNTED, "keep", sources=sources)
+            assert _first(kept, sentence=COUNTED) == f"{COUNTED} The record says: {FACT} [ev_0011]."
+
+    def test_a_run_of_digits_too_long_for_a_number_ends_no_round(self) -> None:
+        long = f"The modulus is {'7' * 5_000} in the file [ev_0001]."
+        report = _ask(_report(long, COUNTED))
+        assert report.key_findings[1].text.startswith(f"{COUNTED} The record says: {FACT}")
 
     def test_the_fact_follows_a_sentence_whose_rewrite_was_refused(self) -> None:
         cites_less = "The sandbox recorded 5 dropped files in detonation 2."
