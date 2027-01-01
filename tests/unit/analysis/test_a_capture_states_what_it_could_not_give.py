@@ -184,7 +184,8 @@ def test_a_name_longer_than_dns_allows_is_stated_not_extracted(network: Any) -> 
     lines = answer.splitlines()
     assert lines[0] == (
         "2 of 2 packets in the capture read, 1 DNS question names malformed: longer "
-        "than the 255 octets DNS allows (the first 321 octets)."
+        "than the 255 octets DNS allows (the first 321 octets). Different names asked for "
+        "over DNS: 1, one a line."
     )
     assert lines[1:] == [f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 61}."]
 
@@ -206,7 +207,8 @@ def test_a_value_that_cannot_be_written_costs_no_other(
     answer = network.extract_dns(str(target))
 
     assert answer.splitlines() == [
-        "3 of 3 packets in the capture read, 1 values read but not written (MemoryError).",
+        "3 of 3 packets in the capture read, 1 values read but not written (MemoryError). "
+        "Different names asked for over DNS: 2, one a line.",
         "one.example.",
         "three.example.",
     ]

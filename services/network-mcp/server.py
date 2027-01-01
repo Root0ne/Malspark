@@ -319,7 +319,11 @@ def extract_dns(pcap_path: str, packet_limit: int | None = None) -> str:
         for failure in unwritten:
             read.unwritable(failure)
         head = f"{read.statement()}."
-        return "\n".join([head, *queries]) if queries else f"{head} No DNS queries in them."
+        if not queries:
+            return f"{head} No DNS queries in them."
+        # One line: every line after it is a name.
+        head = f"{head} Different names asked for over DNS: {len(queries)}, one a line."
+        return "\n".join([head, *queries])
     except Exception as e:  # noqa: BLE001 - a tool server answers, it does not raise
         return _text_error(code_for_exception(e), f"{type(e).__name__}: {e}", "extract_dns")
 
